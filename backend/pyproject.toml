@@ -1,0 +1,57 @@
+[project]
+name = "xl2pptx"
+version = "0.1.0"
+description = "Excel/CSV → AI-designed PowerPoint decks with version change tracking (filesystem-first)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # Web
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "gunicorn>=23.0.0",
+    "python-multipart>=0.0.12",          # file uploads
+    "scalar-fastapi>=1.0.3",             # nicer API reference
+
+    # Config
+    "pydantic-settings>=2.6.0",
+    "python-dotenv>=1.0.1",
+    "pyyaml>=6.0.2",                     # prompt loading
+
+    # Excel / CSV parsing
+    "openpyxl>=3.1.5",                   # .xlsx read
+    "pandas>=2.2.3",                     # tabular parsing + diffing
+    "xlrd>=2.0.1",                       # legacy .xls read
+
+    # AI — Gemini designs the deck (HTML) + insights + change summaries
+    "google-genai>=1.73.0",
+
+    # Rendering: HTML deck -> per-slide PNGs -> image-slide .pptx
+    "playwright>=1.48.0",                # headless browser (run: playwright install chromium)
+    "python-pptx>=1.0.2",                # embed slide images into a .pptx
+    "pillow>=11.0.0",                    # image sizing/handling
+
+    # HTTP
+    "httpx>=0.27.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.7.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/xl2pptx"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
