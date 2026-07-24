@@ -1,28 +1,70 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api.js';
-import { Card } from '../../components/ui/Card.jsx';
 import { Button } from '../../components/ui/Button.jsx';
-import { Spinner } from '../../components/ui/Spinner.jsx';
+import SlideCarousel from './viewers/SlideCarousel.jsx';
+import SheetGrid from './viewers/SheetGrid.jsx';
+import ReportViewer from './viewers/ReportViewer.jsx';
+import ChatPanel from './ChatPanel.jsx';
+
+const TABS = [
+  { id: 'deck', label: 'Deck' },
+  { id: 'sheet', label: 'Spreadsheet' },
+  { id: 'report', label: 'Report' },
+];
 
 export default function DeckViewerPage() {
   const { slug, fileKey, version } = useParams();
   const v = Number(version);
+  const [tab, setTab] = useState('deck');
+  const [bust, setBust] = useState(0);
+  const qc = useQueryClient();
 
-  const analysis = useQuery({
-    queryKey: ['analysis', slug, fileKey, v],
-    queryFn: () => api.getAnalysis(slug, fileKey, v),
-    enabled: !!slug && !!fileKey && !!v,
-  });
+  const download = {
+    deck: { href: api.pptxUrl(slug, fileKey, v), label: 'Download .pptx' },
+    sheet: { href: api.sourceUrl(slug, fileKey, v, { download: true }), label: 'Download spreadsheet' },
+    report: { href: api.reportUrl(slug, fileKey, v, { download: true }), label: 'Download PDF' },
+  }[tab];
 
-  const changes = useQuery({
-    queryKey: ['changes', slug, fileKey, v],
-    queryFn: () => api.getChanges(slug, fileKey, v),
-    enabled: !!slug && !!fileKey && v >= 2,
+  // The assistant edits the app-created file the user is looking at. The
+  // spreadsheet is read-only, so target it as the deck (chat still answers).
+  const chatTarget = { file_key: fileKey, version: v, artifact: tab === 'sheet' ? 'deck' : tab };
+
+  // How many chat edits are currently applied, per artifact ({ deck, report }).
+  const { data: editCounts } = useQuery({
+    queryKey: ['edits', slug, fileKey, v],
+    queryFn: () => api.getEditCounts(slug, fileKey, v),
   });
+  const editCount = tab === 'sheet' ? 0 : editCounts?.[tab] ?? 0;
+
+  function bustPreview() {
+    setBust((b) => b + 1);
+    qc.invalidateQueries({ queryKey: ['slides', slug, fileKey, v] });
+    qc.invalidateQueries({ queryKey: ['sheet', slug, fileKey, v] });
+    qc.invalidateQueries({ queryKey: ['edits', slug, fileKey, v] });
+  }
+
+  function onPreviewUpdated(msg) {
+    // A chat edit re-rendered an artifact — bust caches + refresh the edit count.
+    bustPreview();
+    if (msg?.artifact) setTab(msg.artifact === 'report' ? 'report' : 'deck');
+  }
+
+  async function discardLatest() {
+    if (tab === 'sheet' || !editCount) return;
+    await api.undoEdit(slug, fileKey, v, tab).catch(() => {});
+    bustPreview();
+  }
+
+  async function discardAll() {
+    if (tab === 'sheet' || !editCount) return;
+    await api.resetEdits(slug, fileKey, v, tab).catch(() => {});
+    bustPreview();
+  }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <Link
@@ -31,87 +73,68 @@ export default function DeckViewerPage() {
           >
             ← File
           </Link>
-          <h1 className="mt-1 text-2xl font-bold">Deck — v{v}</h1>
+          <h1 className="mt-1 text-2xl font-bold">Version {v}</h1>
         </div>
-        <a href={api.pptxUrl(slug, fileKey, v)}>
-          <Button>Download .pptx</Button>
-        </a>
+        <div className="flex items-center gap-3">
+          {tab !== 'sheet' && (
+            <>
+              <button
+                onClick={discardLatest}
+                disabled={!editCount}
+                className="text-xs text-ink-400 hover:text-danger disabled:opacity-40 disabled:hover:text-ink-400"
+              >
+                Discard latest change
+              </button>
+              <button
+                onClick={discardAll}
+                disabled={!editCount}
+                className="text-xs text-ink-400 hover:text-danger disabled:opacity-40 disabled:hover:text-ink-400"
+              >
+                Discard all changes
+              </button>
+              <span
+                className="rounded-full bg-ink-100 px-2 py-0.5 text-xs font-medium text-ink-600 dark:bg-ink-700 dark:text-ink-200"
+                title="Chat edits applied to this file"
+              >
+                {editCount}
+              </span>
+            </>
+          )}
+          <a href={download.href}>
+            <Button>{download.label}</Button>
+          </a>
+        </div>
       </div>
 
-      <div className="mx-auto w-full max-w-4xl overflow-hidden rounded-xl border border-ink-200 dark:border-ink-700 shadow-card">
-        <div className="aspect-video w-full">
-          <iframe
-            src={api.deckUrl(slug, fileKey, v)}
-            title={`Deck v${v}`}
-            className="h-full w-full"
-          />
-        </div>
-      </div>
-
-      <section>
-        <h2 className="mb-2 text-sm font-semibold text-ink-600 dark:text-ink-300">Analysis</h2>
-        {analysis.isLoading && <Spinner />}
-        {analysis.error && <p className="text-sm text-danger">{analysis.error.message}</p>}
-        {analysis.data && (
-          <div className="space-y-4">
-            {analysis.data.overall_summary && (
-              <Card className="p-4">
-                <p className="text-sm text-ink-700 dark:text-ink-200">
-                  {analysis.data.overall_summary}
-                </p>
-              </Card>
-            )}
-            {analysis.data.sheets?.map((sheet) => (
-              <Card key={sheet.sheet} className="p-4">
-                <h3 className="font-semibold">{sheet.sheet}</h3>
-                {sheet.summary && (
-                  <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">{sheet.summary}</p>
-                )}
-                {sheet.insights?.length > 0 && (
-                  <ul className="mt-3 space-y-2">
-                    {sheet.insights.map((ins, i) => (
-                      <li key={i} className="rounded-lg bg-ink-50 dark:bg-ink-900 p-3">
-                        <div className="text-sm font-medium">{ins.title}</div>
-                        <div className="text-sm text-ink-600 dark:text-ink-300">{ins.detail}</div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </Card>
+      <div className="grid gap-5 lg:grid-cols-[1fr_380px]">
+        <div className="min-w-0 space-y-4">
+          <div className="flex gap-1 border-b border-ink-200 dark:border-ink-700">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium transition ${
+                  tab === t.id
+                    ? 'border-brand-500 text-brand-600'
+                    : 'border-transparent text-ink-500 hover:text-ink-800 dark:hover:text-ink-200'
+                }`}
+              >
+                {t.label}
+              </button>
             ))}
           </div>
-        )}
-      </section>
 
-      {v >= 2 && (
-        <section>
-          <h2 className="mb-2 text-sm font-semibold text-ink-600 dark:text-ink-300">
-            Changes since previous version
-          </h2>
-          {changes.isLoading && <Spinner />}
-          {changes.error && <p className="text-sm text-danger">{changes.error.message}</p>}
-          {changes.data && (
-            <Card className="p-4">
-              <div className="text-xs text-ink-500">
-                v{changes.data.from_version} → v{changes.data.to_version}
-                {changes.data.stats && (
-                  <>
-                    {' · '}
-                    {Object.entries(changes.data.stats)
-                      .map(([k, val]) => `${k}: ${val}`)
-                      .join(' · ')}
-                  </>
-                )}
-              </div>
-              {changes.data.narrative && (
-                <p className="mt-2 text-sm text-ink-700 dark:text-ink-200">
-                  {changes.data.narrative}
-                </p>
-              )}
-            </Card>
-          )}
-        </section>
-      )}
+          <div>
+            {tab === 'deck' && <SlideCarousel slug={slug} fileKey={fileKey} version={v} bust={bust} />}
+            {tab === 'sheet' && <SheetGrid slug={slug} fileKey={fileKey} version={v} />}
+            {tab === 'report' && <ReportViewer slug={slug} fileKey={fileKey} version={v} bust={bust} />}
+          </div>
+        </div>
+
+        <div className="lg:sticky lg:top-4 lg:self-start">
+          <ChatPanel slug={slug} target={chatTarget} onPreviewUpdated={onPreviewUpdated} />
+        </div>
+      </div>
     </div>
   );
 }

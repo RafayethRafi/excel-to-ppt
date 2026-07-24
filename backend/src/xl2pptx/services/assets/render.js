@@ -10,8 +10,10 @@
  *   - A <canvas> is created inside the div and a bar/line/pie chart drawn from
  *     `categories` + `series`. Animation is disabled so screenshots are stable.
  *   - Missing key -> a small "no data" note is shown; the chart still counts done.
- *   - After every chart is constructed (plus one rAF tick), `window.__deckReady`
- *     is set to true. The renderer waits on that flag before screenshotting.
+ *   - Any slide whose content is taller/wider than the fixed frame is scaled down
+ *     to fit (so nothing is clipped by the slide's `overflow:hidden`).
+ *   - After every chart is constructed + slides are fit (plus one rAF tick),
+ *     `window.__deckReady` is set to true. The renderer waits on that flag.
  */
 (function () {
   "use strict";
@@ -123,6 +125,71 @@
     };
   }
 
+  // Scale one slide's content down to fit the fixed frame, if it overflows.
+  //
+  // Each `.slide` is a fixed 1280×720 box with `overflow:hidden`, so any content
+  // the AI packs beyond that would be clipped (and lost from the screenshot + the
+  // pptx). We move the slide's content into a wrapper that takes over its layout,
+  // measure the real content size, and — only when it overflows — apply a uniform
+  // `transform: scale()`. The `.slide` box stays exactly 1280×720 so every
+  // screenshot keeps its size and 16:9 aspect; dense slides just render smaller.
+  function fitSlide(slide) {
+    if (!slide.firstChild) return;
+    var frameW = slide.clientWidth;
+    var frameH = slide.clientHeight;
+    if (!frameW || !frameH) return;
+
+    var cs = getComputedStyle(slide);
+    var wrap = document.createElement("div");
+    wrap.className = "slide-fit";
+    // Take over the slide's own layout so wrapping doesn't change how it looks.
+    wrap.style.display = cs.display === "inline" ? "block" : cs.display;
+    wrap.style.flexDirection = cs.flexDirection;
+    wrap.style.flexWrap = cs.flexWrap;
+    wrap.style.justifyContent = cs.justifyContent;
+    wrap.style.alignItems = cs.alignItems;
+    wrap.style.alignContent = cs.alignContent;
+    wrap.style.gap = cs.gap;
+    wrap.style.padding = cs.padding;
+    wrap.style.boxSizing = "border-box";
+    wrap.style.width = "100%";
+    wrap.style.height = "100%";
+    wrap.style.transformOrigin = "top center";
+
+    while (slide.firstChild) wrap.appendChild(slide.firstChild);
+    slide.appendChild(wrap);
+    // The wrapper now owns padding + layout; neutralize them on the slide.
+    slide.style.padding = "0";
+    slide.style.display = "block";
+
+    // Measure true content size with content pinned to the top — flex centering
+    // would otherwise push overflow above the top edge, hiding it from scrollHeight.
+    var savedJustify = wrap.style.justifyContent;
+    wrap.style.justifyContent = "flex-start";
+    var contentH = wrap.scrollHeight;
+    var contentW = wrap.scrollWidth;
+    wrap.style.justifyContent = savedJustify;
+
+    var k = 1;
+    if (contentH > frameH + 1) k = frameH / contentH;
+    if (contentW > frameW + 1) k = Math.min(k, frameW / contentW);
+    if (k < 1) {
+      wrap.style.transform = "scale(" + k + ")";
+      slide.setAttribute("data-fit", k.toFixed(3));
+    }
+  }
+
+  function fitSlides() {
+    var slides = document.querySelectorAll(".slide");
+    for (var i = 0; i < slides.length; i++) {
+      try {
+        fitSlide(slides[i]);
+      } catch (err) {
+        // Never let a fit failure block readiness — leave the slide as-is.
+      }
+    }
+  }
+
   function drawAll() {
     var data = window.__DECK_DATA || {};
     var divs = document.querySelectorAll(".chart[data-key]");
@@ -156,8 +223,10 @@
       }
     }
 
-    // One rAF tick so layout/paint settles before we signal readiness.
+    // One rAF tick so chart layout/paint settles, then fit any overflowing
+    // slide, then a final tick before we signal readiness for screenshotting.
     requestAnimationFrame(function () {
+      fitSlides();
       requestAnimationFrame(function () {
         window.__deckReady = true;
       });

@@ -11,27 +11,29 @@ dependencies = [
     "gunicorn>=23.0.0",
     "python-multipart>=0.0.12",          # file uploads
     "scalar-fastapi>=1.0.3",             # nicer API reference
-
     # Config
     "pydantic-settings>=2.6.0",
     "python-dotenv>=1.0.1",
     "pyyaml>=6.0.2",                     # prompt loading
-
     # Excel / CSV parsing
     "openpyxl>=3.1.5",                   # .xlsx read
     "pandas>=2.2.3",                     # tabular parsing + diffing
     "xlrd>=2.0.1",                       # legacy .xls read
-
     # AI — Gemini designs the deck (HTML) + insights + change summaries
     "google-genai>=1.73.0",
-
     # Rendering: HTML deck -> per-slide PNGs -> image-slide .pptx
     "playwright>=1.48.0",                # headless browser (run: playwright install chromium)
     "python-pptx>=1.0.2",                # embed slide images into a .pptx
     "pillow>=11.0.0",                    # image sizing/handling
-
     # HTTP
     "httpx>=0.27.2",
+    "sqlalchemy>=2.0.36",
+    "asyncpg>=0.30.0",
+    "psycopg[binary,pool]>=3.2.3",
+    "langgraph>=0.2.50",
+    "langgraph-checkpoint-postgres>=2.0.7",
+    "langchain-core>=0.3.20",
+    "langchain-google-genai>=2.0.0",
 ]
 
 [project.optional-dependencies]

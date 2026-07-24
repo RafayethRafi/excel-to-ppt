@@ -13,8 +13,7 @@ build/
 uv.lock
 temp/
 tmp/
-# Local working files produced by the converter
-storage/
+# Local working files produced by the converter (anchored — must NOT match src/xl2pptx/storage/)
 *.pptx.tmp
 .DS_Store
 data/

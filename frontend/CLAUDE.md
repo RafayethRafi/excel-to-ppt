@@ -39,6 +39,30 @@ header.
 - Keep components presentational; put server state in react-query hooks
   (`features/files/useFiles.js` is the pattern to copy).
 
+## Version workspace + chat editing (2026-07-24)
+
+`DeckViewerPage` is now a two-column **document workspace** (was a single squeezed
+deck iframe): left = tabbed viewers, right = the project chat panel.
+- **Viewers** (`features/files/viewers/`): `SlideCarousel` (deck as per-slide PNGs
+  — prev/next + thumbnails, the stable pptx preview), `SheetGrid` (read-only xlsx
+  with sheet tabs), `ReportViewer` (the PDF report in an iframe). Hooks in
+  `useViewer.js` (`useSlides`, `useSheet`). Each tab has its own Download action;
+  deck/report tabs also have **Discard latest change** / **Discard all changes**
+  plus a live badge of the applied-edit count (from `['edits', slug, key, v]`,
+  invalidated on every edit/undo/reset). Undo = `api.undoEdit` (pops one
+  snapshot); discard-all = `api.resetEdits`.
+- **Chat** (`ChatPanel.jsx`): one chat per project (no Clear button). `lib/api.js#streamChat` reads
+  the SSE stream via `fetch` + `res.body.getReader()` (POST body needed, so not
+  `EventSource`) and calls `on{Token,EditStatus,PreviewUpdated,Done,Error}`. The
+  panel sends a `target` ({file_key, version, artifact}) each turn so the agent
+  edits what's open (the xlsx is read-only → targeted as `deck`). On
+  `preview_updated` the page bumps a `bust` counter (cache-busts slide `img`/report
+  `iframe` URLs) and invalidates the `['slides']`/`['sheet']` queries so the viewer
+  reloads the re-rendered file.
+- New `lib/api.js`: `getSheet`, `getSlides`, `slideUrl`, `sourceUrl`, `reportUrl`
+  (all support `{download}`/cache-bust), `getChatMessages`, `clearChat`,
+  `streamChat`, `resetEdits`.
+
 ## Backend contract (see backend/CLAUDE.md)
 
 `POST /projects` · `GET /projects` · `GET /projects/{slug}` ·

@@ -9,13 +9,23 @@ from fastapi import APIRouter, BackgroundTasks, File, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
 from xl2pptx.api.v1.schemas.project import UploadResponse
-from xl2pptx.core.constants.file_types import PPTX_MIME
+from xl2pptx.core.constants.file_types import MIME_TYPES, PPTX_MIME
 from xl2pptx.core.exceptions import NotFoundError
+from xl2pptx.services import edit_history_service, preview_service, report_service
 from xl2pptx.storage import paths, repository
 from xl2pptx.storage.manifests import FileManifest, read_json
 from xl2pptx.llm.workflows.deck_workflow import graph
 
 router = APIRouter()
+
+
+def _version_or_404(slug: str, file_key: str, version: int):
+    """The version entry, or 404 (also 404s the file)."""
+    manifest = repository.get_file(slug, file_key)
+    entry = manifest.version(version)
+    if entry is None:
+        raise NotFoundError("Version", f"{file_key}/v{version}")
+    return manifest, entry
 
 
 @router.post("/{slug}/files", response_model=UploadResponse, status_code=201)
@@ -74,6 +84,102 @@ async def get_deck_html(slug: str, file_key: str, version: int):
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/deck.pptx")
 async def download_deck_pptx(slug: str, file_key: str, version: int):
-    path = _artifact_or_404(slug, file_key, version, "deck.pptx")
+    repository.get_file(slug, file_key)  # 404 if the file doesn't exist
+    edited = paths.edited_dir(slug, file_key, version) / "deck.pptx"
+    path = edited if edited.exists() else paths.artifact_path(slug, file_key, version, "deck.pptx")
+    if not path.exists():
+        raise NotFoundError("Artifact", f"{file_key}/v{version}/deck.pptx")
     filename = f"{file_key}-v{version}.pptx"
     return FileResponse(path, media_type=PPTX_MIME, filename=filename)
+
+
+# ── Displayable / downloadable files (xlsx source · pptx slides · pdf report) ──
+
+@router.get("/{slug}/files/{file_key}/versions/{version}/source")
+async def get_source_file(slug: str, file_key: str, version: int, download: bool = False):
+    """The uploaded spreadsheet — view inline or download (never modified)."""
+    _, entry = _version_or_404(slug, file_key, version)
+    path = paths.source_path(slug, file_key, version, entry.original_filename)
+    if not path.exists():
+        raise NotFoundError("Source file", f"{file_key}/v{version}")
+    media = MIME_TYPES.get(entry.file_type, "application/octet-stream")
+    return FileResponse(
+        path,
+        media_type=media,
+        filename=entry.original_filename,
+        content_disposition_type="attachment" if download else "inline",
+    )
+
+
+@router.get("/{slug}/files/{file_key}/versions/{version}/sheet")
+async def get_sheet_grid(slug: str, file_key: str, version: int):
+    """Bounded multi-sheet grid (columns + rows) for the read-only spreadsheet viewer."""
+    return JSONResponse(preview_service.sheet_grid(slug, file_key, version))
+
+
+@router.get("/{slug}/files/{file_key}/versions/{version}/slides")
+async def list_slides(slug: str, file_key: str, version: int):
+    """Ensure the deck's per-slide PNGs exist and return how many there are."""
+    _version_or_404(slug, file_key, version)
+    slides = await preview_service.ensure_slides(slug, file_key, version)
+    return JSONResponse({"count": len(slides)})
+
+
+@router.get("/{slug}/files/{file_key}/versions/{version}/slides/{index}")
+async def get_slide(slug: str, file_key: str, version: int, index: int):
+    """One rendered slide image (1-based)."""
+    _version_or_404(slug, file_key, version)
+    slides = await preview_service.ensure_slides(slug, file_key, version)
+    if index < 1 or index > len(slides):
+        raise NotFoundError("Slide", f"{file_key}/v{version}/{index}")
+    return FileResponse(slides[index - 1], media_type="image/png")
+
+
+@router.get("/{slug}/files/{file_key}/versions/{version}/report.pdf")
+async def get_report_pdf(slug: str, file_key: str, version: int, download: bool = False):
+    """The analysis + version-diff report as a PDF — view inline or download.
+
+    Serves the chat-edited copy when present, else the original (built on demand).
+    """
+    _version_or_404(slug, file_key, version)
+    edited = paths.edited_dir(slug, file_key, version) / "report.pdf"
+    if edited.exists():
+        path = edited
+    else:
+        try:
+            path = await report_service.ensure_report(slug, file_key, version)
+        except FileNotFoundError:
+            raise NotFoundError("Report", f"{file_key}/v{version}")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=f"{file_key}-v{version}-report.pdf",
+        content_disposition_type="attachment" if download else "inline",
+    )
+
+
+@router.get("/{slug}/files/{file_key}/versions/{version}/edits")
+async def get_edit_counts(slug: str, file_key: str, version: int):
+    """How many chat edits are currently applied per artifact, e.g. {deck, report}."""
+    _version_or_404(slug, file_key, version)
+    return edit_history_service.edit_counts(slug, file_key, version)
+
+
+@router.post("/{slug}/files/{file_key}/versions/{version}/undo")
+async def undo_edit(slug: str, file_key: str, version: int, artifact: str = "deck"):
+    """Discard the latest chat edit for an artifact (deck | report). Returns the new count."""
+    _version_or_404(slug, file_key, version)
+    if not edit_history_service.is_artifact(artifact):
+        raise NotFoundError("Artifact kind", artifact)
+    count = edit_history_service.undo_last(slug, file_key, version, artifact)
+    return {"artifact": artifact, "count": count}
+
+
+@router.post("/{slug}/files/{file_key}/versions/{version}/reset")
+async def reset_edits(slug: str, file_key: str, version: int, artifact: str = "deck"):
+    """Discard all chat edits for an artifact (deck | report), reverting to the original."""
+    _version_or_404(slug, file_key, version)
+    if not edit_history_service.is_artifact(artifact):
+        raise NotFoundError("Artifact kind", artifact)
+    count = edit_history_service.discard_all(slug, file_key, version, artifact)
+    return {"reset": True, "artifact": artifact, "count": count}

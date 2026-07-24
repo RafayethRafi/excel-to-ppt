@@ -4,6 +4,7 @@ Filesystem-first: no database, no object storage. Projects and file versions
 live under STORAGE_DIR as folders + JSON manifests. AI is Google Gemini.
 """
 
+import getpass
 from functools import lru_cache
 from pathlib import Path
 
@@ -40,7 +41,21 @@ class Settings(BaseSettings):
     # Used when GEMINI_MODEL is still unavailable (503/429) after retries;
     # set to "" to disable falling back.
     GEMINI_FALLBACK_MODEL: str = "gemini-3-flash-preview"
+    # Model for the project edit-chat (langchain-google-genai). Falls back to
+    # GEMINI_MODEL when left empty.
+    GEMINI_CHAT_MODEL: str = ""
     ENABLE_AI: bool = True
+
+    # Postgres — chat transcript (SQLAlchemy) + LangGraph checkpointer (psycopg).
+    # The rest of the app stays filesystem-first; the DB is ONLY for the chat.
+    # DB_SAVE gates all DB startup work — leave false to run without chat.
+    DB_SAVE: bool = False
+    POSTGRES_HOST: str = "localhost"
+    POSTGRES_PORT: int = 5432
+    POSTGRES_USER: str = ""        # empty → the OS user (local peer/trust auth)
+    POSTGRES_PASSWORD: str = ""
+    POSTGRES_DB: str = "xl2pptx"
+    POSTGRES_SSLMODE: str = "prefer"
 
     # Rendering (HTML deck → images → pptx) -----------------------------------
     # Slide canvas size (px). 1280x720 = 16:9; screenshots taken at 2x for crispness.
@@ -70,6 +85,32 @@ class Settings(BaseSettings):
     @property
     def storage_root(self) -> Path:
         return self.STORAGE_DIR.expanduser().resolve()
+
+    @property
+    def chat_model(self) -> str:
+        """Model id for the edit-chat; falls back to the pipeline model."""
+        return self.GEMINI_CHAT_MODEL or self.GEMINI_MODEL
+
+    @property
+    def postgres_user(self) -> str:
+        """Configured user, or the OS user for local peer/trust auth."""
+        return self.POSTGRES_USER or getpass.getuser()
+
+    def _pg_netloc(self) -> str:
+        auth = self.postgres_user
+        if self.POSTGRES_PASSWORD:
+            auth = f"{auth}:{self.POSTGRES_PASSWORD}"
+        return f"{auth}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+
+    @property
+    def ASYNC_DATABASE_URL(self) -> str:
+        """asyncpg URL for the SQLAlchemy async engine (CRUD path)."""
+        return f"postgresql+asyncpg://{self._pg_netloc()}"
+
+    @property
+    def DATABASE_URL(self) -> str:
+        """psycopg URL for the LangGraph checkpointer pool."""
+        return f"postgresql://{self._pg_netloc()}?sslmode={self.POSTGRES_SSLMODE}"
 
     class Config:
         env_file = ".env"

@@ -67,3 +67,34 @@ async def render_slides_to_png(html: str) -> list[bytes]:
         raise
     except Exception as exc:  # noqa: BLE001 - normalize every failure mode
         raise ConversionError(f"HTML render failed: {exc}") from exc
+
+
+async def render_html_to_pdf(html: str, *, print_background: bool = True) -> bytes:
+    """Render a self-contained ``html`` document to PDF bytes (headless Chromium).
+
+    Used for the analysis + change report — an ordinary flowing A4 document (page
+    size + margins come from the document's own ``@page`` CSS), not a fixed-size
+    slide deck. Everything must be inlined (no external requests to wait on).
+
+    Raises:
+        ConversionError: on any render failure.
+    """
+    from playwright.async_api import async_playwright
+
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page()
+                await page.set_content(html, wait_until="load")
+                # `prefer_css_page_size` lets the document's @page rule drive size.
+                pdf_bytes = await page.pdf(
+                    print_background=print_background,
+                    prefer_css_page_size=True,
+                )
+                logger.info("Rendered report HTML to PDF (%d bytes)", len(pdf_bytes))
+                return pdf_bytes
+            finally:
+                await browser.close()
+    except Exception as exc:  # noqa: BLE001 - normalize every failure mode
+        raise ConversionError(f"HTML→PDF render failed: {exc}") from exc

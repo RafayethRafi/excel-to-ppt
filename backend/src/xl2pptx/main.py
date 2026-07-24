@@ -20,14 +20,46 @@ from xl2pptx.core.security import verify_swagger_credentials
 logger = get_logger(__name__)
 
 
+async def _init_chat_db(app: FastAPI) -> None:
+    """Bring up the chat DB + LangGraph checkpointer (gated by DB_SAVE).
+
+    Non-fatal: on any failure the chat is simply unavailable (db_manager stays
+    None) while the rest of the filesystem-first app runs normally.
+    """
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    from xl2pptx.db.db_manager import DatabaseManager
+    from xl2pptx.db.init_db import check_and_create_db, init_models
+    from xl2pptx.llm.utils.checkpoint_serde import xl2pptx_serde
+
+    await check_and_create_db()
+    await init_models()
+    db_manager = DatabaseManager(settings.DATABASE_URL)
+    await db_manager.initialize()
+    # Create the checkpointer's own tables once.
+    async with db_manager.get_connection() as conn:
+        await AsyncPostgresSaver(conn, serde=xl2pptx_serde).setup()
+    app.state.db_manager = db_manager
+    logger.info("Chat DB + checkpointer ready")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logging()
     settings.storage_root.mkdir(parents=True, exist_ok=True)
+    app.state.db_manager = None
+    if settings.DB_SAVE:
+        try:
+            await _init_chat_db(app)
+        except Exception as e:  # noqa: BLE001 — chat is optional; app still runs
+            logger.error(f"Chat DB init failed ({e}); chat disabled")
+            app.state.db_manager = None
     logger.info(
         f"Started {settings.PROJECT_NAME} v{settings.VERSION} — storage={settings.storage_root}"
     )
     yield
+    if getattr(app.state, "db_manager", None) is not None:
+        await app.state.db_manager.cleanup()
 
 
 def create_application() -> FastAPI:

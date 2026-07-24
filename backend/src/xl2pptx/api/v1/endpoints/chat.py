@@ -1,0 +1,173 @@
+"""Project edit-chat API — SSE streaming + transcript.
+
+One chat per project (no auth). `POST /projects/{slug}/chat/stream` runs the
+edit LangGraph and multiplexes its output into SSE frames:
+
+  - `ai_message_token`  one token of the assistant's reply (streamed live)
+  - `edit_status`       progress while an edit re-renders            (M3+)
+  - `preview_updated`   an artifact changed → the viewer should reload (M3+)
+  - `done`              turn summary (answer + edits)
+  - `error`             the generator blew up / chat is unavailable
+
+Transcript rows live in Postgres (`chat_messages`, keyed by project_slug); the
+model's working memory lives in the LangGraph checkpointer
+(`deck-chat::<slug>`). DB work is gated by settings.DB_SAVE — when the DB is off
+the endpoint returns a friendly error frame instead of crashing.
+"""
+
+import json
+
+from fastapi import APIRouter, Body, Request
+from fastapi.responses import StreamingResponse
+from langchain_core.messages import AIMessageChunk, HumanMessage
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+from xl2pptx.api.v1.schemas.chat import (
+    ChatMessageOut,
+    ChatMessagesResponse,
+    ChatStreamRequest,
+)
+from xl2pptx.core.logging_config import get_logger
+from xl2pptx.db.crud.chat import crud_chat
+from xl2pptx.db.session import AsyncSessionLocal
+from xl2pptx.llm.utils.checkpoint_serde import xl2pptx_serde
+from xl2pptx.llm.workflows.edit_workflow.graph import build_graph
+from xl2pptx.storage import repository
+
+logger = get_logger(__name__)
+
+router = APIRouter()
+
+
+def _sse(payload: dict) -> str:
+    return f"data: {json.dumps(payload)}\n\n"
+
+
+@router.get("/{slug}/chat/messages", response_model=ChatMessagesResponse)
+async def get_chat_messages(slug: str):
+    """The project's chat transcript (oldest first)."""
+    repository.get_project(slug)  # 404 if the project doesn't exist
+    async with AsyncSessionLocal() as db:
+        rows = await crud_chat.list_messages(db, slug)
+        return ChatMessagesResponse(
+            project_slug=slug,
+            messages=[
+                ChatMessageOut(
+                    message_id=str(m.message_id),
+                    role=m.role,
+                    content=m.content,
+                    edits=m.edits or [],
+                    created_at=m.created_at.isoformat() if m.created_at else None,
+                )
+                for m in rows
+            ],
+        )
+
+
+@router.delete("/{slug}/chat")
+async def clear_chat(slug: str, request: Request):
+    """Clear the project's transcript + checkpointed working memory."""
+    repository.get_project(slug)
+    async with AsyncSessionLocal() as db:
+        removed = await crud_chat.clear(db, slug)
+        await db.commit()
+    db_manager = getattr(request.app.state, "db_manager", None)
+    if db_manager is not None:
+        try:
+            async with db_manager.get_connection() as conn:
+                saver = AsyncPostgresSaver(conn, serde=xl2pptx_serde)
+                await saver.adelete_thread(f"deck-chat::{slug}")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Checkpoint cleanup for {slug} failed: {e}")
+    return {"cleared": True, "removed": removed}
+
+
+@router.post("/{slug}/chat/stream")
+async def chat_stream(slug: str, request: Request, body: ChatStreamRequest = Body(...)):
+    """Stream one edit-chat turn via SSE."""
+    repository.get_project(slug)  # 404 if the project doesn't exist
+    question = body.question
+    target = body.target.model_dump() if body.target else None
+
+    db_manager = getattr(request.app.state, "db_manager", None)
+
+    async def event_stream():
+        if db_manager is None:
+            yield _sse({"type": "error", "message": "Chat is unavailable (database not configured)."})
+            return
+
+        # Persist the user's message up front (own session — outside DI scope).
+        try:
+            async with AsyncSessionLocal() as db:
+                await crud_chat.add_message(db, slug, role="user", content=question)
+                await db.commit()
+        except Exception as e:  # noqa: BLE001 — history write must not kill the turn
+            logger.error(f"Persisting user message failed: {e}", exc_info=True)
+
+        answer = ""
+        edits: list = []
+        try:
+            async with db_manager.get_connection() as conn:
+                checkpointer = AsyncPostgresSaver(conn, serde=xl2pptx_serde)
+                graph = build_graph(checkpointer=checkpointer)
+                config = {"configurable": {"thread_id": f"deck-chat::{slug}"}}
+                turn_input = {
+                    "project_slug": slug,
+                    "question": question,
+                    "target": target,
+                    "messages": [HumanMessage(content=question)],
+                }
+
+                async for mode, chunk in graph.astream(
+                    turn_input, config=config, stream_mode=["messages", "updates"]
+                ):
+                    if mode == "messages":
+                        msg, metadata = chunk
+                        if not isinstance(msg, AIMessageChunk):
+                            continue
+                        if metadata.get("langgraph_node") != "agent":
+                            continue
+                        raw = getattr(msg, "content", "")
+                        if isinstance(raw, list):
+                            raw = "".join(p.get("text", "") for p in raw if isinstance(p, dict))
+                        if raw:
+                            yield _sse({"type": "ai_message_token", "content": raw})
+                    elif mode == "updates":
+                        for node_out in (chunk or {}).values():
+                            for status in (node_out or {}).get("edit_status", []) or []:
+                                yield _sse({"type": "edit_status", "message": status})
+
+                final = await graph.aget_state(config)
+                values = dict(final.values) if final and final.values else {}
+
+            answer = values.get("answer", "")
+            edits = [
+                e.model_dump() if hasattr(e, "model_dump") else e
+                for e in values.get("edits", []) or []
+            ]
+
+            # Tell the viewer which artifact(s) to reload (M3+).
+            for e in edits:
+                yield _sse({
+                    "type": "preview_updated",
+                    "artifact": e.get("artifact"),
+                    "file_key": e.get("file_key"),
+                    "version": e.get("version"),
+                })
+
+            # Persist the assistant turn.
+            try:
+                async with AsyncSessionLocal() as db:
+                    await crud_chat.add_message(
+                        db, slug, role="assistant", content=answer, edits=edits
+                    )
+                    await db.commit()
+            except Exception as e:  # noqa: BLE001
+                logger.error(f"Persisting assistant message failed: {e}", exc_info=True)
+
+            yield _sse({"type": "done", "answer": answer, "edits": edits})
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"Chat stream failed: {e}", exc_info=True)
+            yield _sse({"type": "error", "message": str(e)})
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
