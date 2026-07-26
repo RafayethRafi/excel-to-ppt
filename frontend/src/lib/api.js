@@ -61,6 +61,8 @@ export const api = {
   createProject: ({ name, description }) =>
     request('/projects', { method: 'POST', body: { name, description } }),
   getProject: (slug) => request(`/projects/${enc(slug)}`),
+  // Nested project → file → version → insight/chart/edit tree for the graph explorer.
+  getProjectGraph: (slug) => request(`/projects/${enc(slug)}/graph`),
 
   // Collaborators
   listCollaborators: (slug) => request(`/projects/${enc(slug)}/collaborators`),

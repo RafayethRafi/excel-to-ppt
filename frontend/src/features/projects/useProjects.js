@@ -16,6 +16,14 @@ export function useProject(slug) {
   });
 }
 
+export function useProjectGraph(slug, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: ['graph', slug],
+    queryFn: () => api.getProjectGraph(slug),
+    enabled: !!slug && enabled,
+  });
+}
+
 export function useCreateProject() {
   const qc = useQueryClient();
   return useMutation({

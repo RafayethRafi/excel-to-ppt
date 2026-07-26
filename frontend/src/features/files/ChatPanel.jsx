@@ -9,8 +9,11 @@ import { MODELS, DEFAULT_MODEL } from './models.js';
 
 // One chat per project. The `target` (what the viewer has open) is sent with each
 // turn so the assistant edits the file you're looking at. On `preview_updated`
-// the parent reloads the affected viewer.
-export default function ChatPanel({ slug, target, onPreviewUpdated, readOnly = false }) {
+// the parent reloads the affected viewer. `prefill` ({text, key}) lets a parent
+// (e.g. "ask about this" from the graph explorer) drop a question into the
+// input without sending it — the key must change even for a repeated question,
+// since it's what re-triggers the effect below.
+export default function ChatPanel({ slug, target, onPreviewUpdated, readOnly = false, prefill }) {
   const { user } = useAuth();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
@@ -49,6 +52,15 @@ export default function ChatPanel({ slug, target, onPreviewUpdated, readOnly = f
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [input]);
+
+  // A parent handed us a question to drop into the input (not send — the user
+  // still reviews/edits before it goes out).
+  useEffect(() => {
+    if (!prefill?.text) return;
+    setInput(prefill.text);
+    textareaRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill?.key]);
 
   async function send() {
     const question = input.trim();

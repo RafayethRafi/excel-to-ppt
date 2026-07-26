@@ -15,7 +15,7 @@ from xl2pptx.core.exceptions import ValidationError
 from xl2pptx.db.crud.user import crud_user
 from xl2pptx.db.models.user import User
 from xl2pptx.db.session import get_async_db
-from xl2pptx.services import email_service
+from xl2pptx.services import email_service, graph_service
 from xl2pptx.storage import repository
 from xl2pptx.storage.manifests import Collaborator, ProjectManifest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +49,12 @@ async def get_project(
     project: ProjectManifest = Depends(require_project_role("read")),
 ):
     return _to_out(project, str(current_user.id))
+
+
+@router.get("/{slug}/graph")
+async def get_project_graph(slug: str, project: ProjectManifest = Depends(require_project_role("read"))):
+    """Nested project → file → version → insight/chart/edit tree for the graph explorer."""
+    return graph_service.build_project_graph(project.slug)
 
 
 # Collaborators -----------------------------------------------------------------

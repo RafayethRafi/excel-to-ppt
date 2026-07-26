@@ -12,6 +12,9 @@ system_prompt: |
   - overall_summary: 2-3 sentences covering the whole workbook.
   - one entry per sheet with a short summary and 2-4 specific insights
     (each a punchy title + a one-sentence detail that cites the actual numbers).
+  - when an insight is grounded in one of the chart datasets listed below, set
+    its source_key to that chart's `key` exactly as given; otherwise leave it
+    unset. Never invent a key that isn't in the list.
 
 user_prompt: |
   Workbook: {file_name}
@@ -21,5 +24,8 @@ user_prompt: |
 
   CSV previews (first rows per sheet):
   {previews}
+
+  Chart datasets available for this workbook (key, type, sheet, series):
+  {chart_catalog_json}
 
   Analyze this workbook and return the structured insights.
