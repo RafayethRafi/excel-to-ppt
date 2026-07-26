@@ -1,27 +1,32 @@
 import { Link, useParams } from 'react-router-dom';
 import { Card } from '../../components/ui/Card.jsx';
 import { Spinner } from '../../components/ui/Spinner.jsx';
+import { CellTag } from '../../components/ui/CellTag.jsx';
 import FileUpload from '../files/FileUpload.jsx';
 import { useFiles, useUploadFile } from '../files/useFiles.js';
 import { useProject } from './useProjects.js';
+import CollaboratorsPanel from './CollaboratorsPanel.jsx';
+import { RoleBadge } from './RoleBadge.jsx';
 
 export default function ProjectDetailPage() {
   const { slug } = useParams();
   const project = useProject(slug);
   const { data: files, isLoading, error } = useFiles(slug);
   const upload = useUploadFile(slug);
+  const viewerRole = project.data?.viewer_role;
+  const canWrite = viewerRole !== 'read';
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
-        <Link to="/" className="text-xs text-ink-500 hover:underline">
-          ← Projects
-        </Link>
         {project.isLoading ? (
-          <Spinner className="mt-2" />
+          <Spinner />
         ) : (
           <>
-            <h1 className="mt-1 text-2xl font-bold">{project.data?.name ?? slug}</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl font-semibold tracking-tight">{project.data?.name ?? slug}</h1>
+              <RoleBadge role={viewerRole} />
+            </div>
             {project.data?.description && (
               <p className="text-sm text-ink-500">{project.data.description}</p>
             )}
@@ -33,12 +38,22 @@ export default function ProjectDetailPage() {
         <h2 className="mb-2 text-sm font-semibold text-ink-600 dark:text-ink-300">
           Upload a spreadsheet
         </h2>
-        <p className="mb-2 text-xs text-ink-500">
-          Re-uploading a file with the same name creates the next version.
-        </p>
-        <FileUpload busy={upload.isPending} onUpload={(file) => upload.mutate(file)} />
-        {upload.isError && <p className="mt-2 text-sm text-danger">{upload.error.message}</p>}
+        {canWrite ? (
+          <>
+            <p className="mb-2 text-xs text-ink-500">
+              Re-uploading a file with the same name creates the next version.
+            </p>
+            <FileUpload busy={upload.isPending} onUpload={(file) => upload.mutate(file)} />
+            {upload.isError && <p className="mt-2 text-sm text-danger">{upload.error.message}</p>}
+          </>
+        ) : (
+          <p className="text-sm text-ink-500">
+            You have read-only access to this project — ask the owner for write access to upload.
+          </p>
+        )}
       </section>
+
+      <CollaboratorsPanel slug={slug} isOwner={viewerRole === 'owner'} />
 
       <section>
         <h2 className="mb-2 text-sm font-semibold text-ink-600 dark:text-ink-300">Files</h2>
@@ -55,8 +70,9 @@ export default function ProjectDetailPage() {
                 >
                   {f.display_name}
                 </Link>
-                <div className="text-xs text-ink-500">
-                  {f.file_type?.toUpperCase()} · v{f.latest_version}
+                <div className="mt-1 flex items-center gap-2 text-xs text-ink-500">
+                  <span>{f.file_type?.toUpperCase()}</span>
+                  <CellTag>{f.latest_version}</CellTag>
                 </div>
               </div>
             </Card>

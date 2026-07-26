@@ -1,9 +1,18 @@
-// Thin client over the xl2pptx backend HTTP API. The backend is filesystem-first
-// and single-user (no auth), so requests carry no Authorization header. The base
-// URL includes /api/v1. Deck HTML and .pptx downloads are loaded directly by the
-// browser via absolute URLs (deckUrl / pptxUrl) — never fetched through JS.
+// Thin client over the xl2pptx backend HTTP API. The base URL includes
+// /api/v1. Session is a JWT in an HttpOnly cookie (not a bearer token) — it
+// attaches automatically to every request, including the iframe/img/anchor
+// endpoints (deckUrl / pptxUrl / slideUrl / etc.) that the browser loads
+// directly, so no Authorization header plumbing is needed anywhere.
 
 import { config } from '../config/index.js';
+
+let onUnauthorized = null;
+
+// Registered by AuthContext so an expired/invalid session can proactively
+// clear client auth state instead of just failing scattered queries.
+export function setUnauthorizedHandler(fn) {
+  onUnauthorized = fn;
+}
 
 async function request(path, { method = 'GET', body, isForm = false } = {}) {
   const headers = {};
@@ -12,7 +21,13 @@ async function request(path, { method = 'GET', body, isForm = false } = {}) {
     headers['Content-Type'] = 'application/json';
     payload = JSON.stringify(body);
   }
-  const res = await fetch(`${config.apiBaseUrl}${path}`, { method, headers, body: payload });
+  const res = await fetch(`${config.apiBaseUrl}${path}`, {
+    method,
+    headers,
+    body: payload,
+    credentials: 'include',
+  });
+  if (res.status === 401) onUnauthorized?.();
   if (res.status === 204) return null;
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
@@ -26,11 +41,38 @@ async function request(path, { method = 'GET', body, isForm = false } = {}) {
 const enc = encodeURIComponent;
 
 export const api = {
+  // Auth
+  signup: (username, email, password) =>
+    request('/auth/signup', { method: 'POST', body: { username, email, password } }),
+  login: (username, password) =>
+    request('/auth/login', { method: 'POST', body: { username, password } }),
+  logout: () => request('/auth/logout', { method: 'POST' }),
+  getMe: () => request('/auth/me'),
+  forgotPassword: (email) =>
+    request('/auth/forgot-password', { method: 'POST', body: { email } }),
+  resetPassword: (token, newPassword) =>
+    request('/auth/reset-password', {
+      method: 'POST',
+      body: { token, new_password: newPassword },
+    }),
+
   // Projects
   listProjects: () => request('/projects'),
   createProject: ({ name, description }) =>
     request('/projects', { method: 'POST', body: { name, description } }),
   getProject: (slug) => request(`/projects/${enc(slug)}`),
+
+  // Collaborators
+  listCollaborators: (slug) => request(`/projects/${enc(slug)}/collaborators`),
+  listAvailableCollaborators: (slug) =>
+    request(`/projects/${enc(slug)}/collaborators/available`),
+  addCollaborator: (slug, username, role) =>
+    request(`/projects/${enc(slug)}/collaborators`, {
+      method: 'POST',
+      body: { username, role },
+    }),
+  removeCollaborator: (slug, userId) =>
+    request(`/projects/${enc(slug)}/collaborators/${enc(userId)}`, { method: 'DELETE' }),
 
   // Files + versions
   listFiles: (slug) => request(`/projects/${enc(slug)}/files`),
@@ -50,7 +92,9 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question, target }),
+      credentials: 'include',
     });
+    if (res.status === 401) onUnauthorized?.();
     if (!res.ok || !res.body) {
       throw new Error(`chat stream failed (${res.status})`);
     }

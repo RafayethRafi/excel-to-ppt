@@ -5,18 +5,22 @@ filename slug) → the analyze→deck pipeline runs in the background. Poll the 
 manifest for per-version status; fetch analysis/changes JSON and the deck.
 """
 
-from fastapi import APIRouter, BackgroundTasks, File, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
 from xl2pptx.api.v1.schemas.project import UploadResponse
 from xl2pptx.core.constants.file_types import MIME_TYPES, PPTX_MIME
+from xl2pptx.core.deps import require_project_role
 from xl2pptx.core.exceptions import NotFoundError
 from xl2pptx.services import edit_history_service, preview_service, report_service
 from xl2pptx.storage import paths, repository
-from xl2pptx.storage.manifests import FileManifest, read_json
+from xl2pptx.storage.manifests import FileManifest, ProjectManifest, read_json
 from xl2pptx.llm.workflows.deck_workflow import graph
 
 router = APIRouter()
+
+_read = require_project_role("read")
+_write = require_project_role("write")
 
 
 def _version_or_404(slug: str, file_key: str, version: int):
@@ -29,7 +33,12 @@ def _version_or_404(slug: str, file_key: str, version: int):
 
 
 @router.post("/{slug}/files", response_model=UploadResponse, status_code=201)
-async def upload_file(slug: str, background: BackgroundTasks, file: UploadFile = File(...)):
+async def upload_file(
+    slug: str,
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+    _project: ProjectManifest = Depends(_write),
+):
     """Ingest an upload as v1 (new file) or v(N+1) (same name) and kick off the pipeline."""
     data = await file.read()
     result = await repository.ingest_upload(slug, file.filename or "upload", data)
@@ -43,12 +52,12 @@ async def upload_file(slug: str, background: BackgroundTasks, file: UploadFile =
 
 
 @router.get("/{slug}/files", response_model=list[FileManifest])
-async def list_files(slug: str):
+async def list_files(slug: str, _project: ProjectManifest = Depends(_read)):
     return repository.list_files(slug)
 
 
 @router.get("/{slug}/files/{file_key}", response_model=FileManifest)
-async def get_file(slug: str, file_key: str):
+async def get_file(slug: str, file_key: str, _project: ProjectManifest = Depends(_read)):
     return repository.get_file(slug, file_key)
 
 
@@ -61,29 +70,39 @@ def _artifact_or_404(slug: str, file_key: str, version: int, name: str):
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/analysis")
-async def get_analysis(slug: str, file_key: str, version: int):
+async def get_analysis(
+    slug: str, file_key: str, version: int, _project: ProjectManifest = Depends(_read)
+):
     return JSONResponse(read_json(_artifact_or_404(slug, file_key, version, "analysis.json")))
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/changes")
-async def get_changes(slug: str, file_key: str, version: int):
+async def get_changes(
+    slug: str, file_key: str, version: int, _project: ProjectManifest = Depends(_read)
+):
     return JSONResponse(read_json(_artifact_or_404(slug, file_key, version, "changes.json")))
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/snapshot")
-async def get_snapshot(slug: str, file_key: str, version: int):
+async def get_snapshot(
+    slug: str, file_key: str, version: int, _project: ProjectManifest = Depends(_read)
+):
     return JSONResponse(read_json(_artifact_or_404(slug, file_key, version, "snapshot.json")))
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/deck")
-async def get_deck_html(slug: str, file_key: str, version: int):
+async def get_deck_html(
+    slug: str, file_key: str, version: int, _project: ProjectManifest = Depends(_read)
+):
     """The AI-designed deck as self-contained HTML — embed this in an <iframe>."""
     path = _artifact_or_404(slug, file_key, version, "deck.html")
     return FileResponse(path, media_type="text/html")
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/deck.pptx")
-async def download_deck_pptx(slug: str, file_key: str, version: int):
+async def download_deck_pptx(
+    slug: str, file_key: str, version: int, _project: ProjectManifest = Depends(_read)
+):
     repository.get_file(slug, file_key)  # 404 if the file doesn't exist
     edited = paths.edited_dir(slug, file_key, version) / "deck.pptx"
     path = edited if edited.exists() else paths.artifact_path(slug, file_key, version, "deck.pptx")
@@ -96,7 +115,13 @@ async def download_deck_pptx(slug: str, file_key: str, version: int):
 # ── Displayable / downloadable files (xlsx source · pptx slides · pdf report) ──
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/source")
-async def get_source_file(slug: str, file_key: str, version: int, download: bool = False):
+async def get_source_file(
+    slug: str,
+    file_key: str,
+    version: int,
+    download: bool = False,
+    _project: ProjectManifest = Depends(_read),
+):
     """The uploaded spreadsheet — view inline or download (never modified)."""
     _, entry = _version_or_404(slug, file_key, version)
     path = paths.source_path(slug, file_key, version, entry.original_filename)
@@ -112,13 +137,17 @@ async def get_source_file(slug: str, file_key: str, version: int, download: bool
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/sheet")
-async def get_sheet_grid(slug: str, file_key: str, version: int):
+async def get_sheet_grid(
+    slug: str, file_key: str, version: int, _project: ProjectManifest = Depends(_read)
+):
     """Bounded multi-sheet grid (columns + rows) for the read-only spreadsheet viewer."""
     return JSONResponse(preview_service.sheet_grid(slug, file_key, version))
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/slides")
-async def list_slides(slug: str, file_key: str, version: int):
+async def list_slides(
+    slug: str, file_key: str, version: int, _project: ProjectManifest = Depends(_read)
+):
     """Ensure the deck's per-slide PNGs exist and return how many there are."""
     _version_or_404(slug, file_key, version)
     slides = await preview_service.ensure_slides(slug, file_key, version)
@@ -126,7 +155,10 @@ async def list_slides(slug: str, file_key: str, version: int):
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/slides/{index}")
-async def get_slide(slug: str, file_key: str, version: int, index: int):
+async def get_slide(
+    slug: str, file_key: str, version: int, index: int,
+    _project: ProjectManifest = Depends(_read),
+):
     """One rendered slide image (1-based)."""
     _version_or_404(slug, file_key, version)
     slides = await preview_service.ensure_slides(slug, file_key, version)
@@ -136,7 +168,13 @@ async def get_slide(slug: str, file_key: str, version: int, index: int):
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/report.pdf")
-async def get_report_pdf(slug: str, file_key: str, version: int, download: bool = False):
+async def get_report_pdf(
+    slug: str,
+    file_key: str,
+    version: int,
+    download: bool = False,
+    _project: ProjectManifest = Depends(_read),
+):
     """The analysis + version-diff report as a PDF — view inline or download.
 
     Serves the chat-edited copy when present, else the original (built on demand).
@@ -159,14 +197,22 @@ async def get_report_pdf(slug: str, file_key: str, version: int, download: bool 
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/edits")
-async def get_edit_counts(slug: str, file_key: str, version: int):
+async def get_edit_counts(
+    slug: str, file_key: str, version: int, _project: ProjectManifest = Depends(_read)
+):
     """How many chat edits are currently applied per artifact, e.g. {deck, report}."""
     _version_or_404(slug, file_key, version)
     return edit_history_service.edit_counts(slug, file_key, version)
 
 
 @router.post("/{slug}/files/{file_key}/versions/{version}/undo")
-async def undo_edit(slug: str, file_key: str, version: int, artifact: str = "deck"):
+async def undo_edit(
+    slug: str,
+    file_key: str,
+    version: int,
+    artifact: str = "deck",
+    _project: ProjectManifest = Depends(_write),
+):
     """Discard the latest chat edit for an artifact (deck | report). Returns the new count."""
     _version_or_404(slug, file_key, version)
     if not edit_history_service.is_artifact(artifact):
@@ -176,7 +222,13 @@ async def undo_edit(slug: str, file_key: str, version: int, artifact: str = "dec
 
 
 @router.post("/{slug}/files/{file_key}/versions/{version}/reset")
-async def reset_edits(slug: str, file_key: str, version: int, artifact: str = "deck"):
+async def reset_edits(
+    slug: str,
+    file_key: str,
+    version: int,
+    artifact: str = "deck",
+    _project: ProjectManifest = Depends(_write),
+):
     """Discard all chat edits for an artifact (deck | report), reverting to the original."""
     _version_or_404(slug, file_key, version)
     if not edit_history_service.is_artifact(artifact):

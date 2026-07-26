@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/Button.jsx';
 import { Spinner } from '../../components/ui/Spinner.jsx';
 import { formatDate } from '../../utils/format.js';
 import { useProjects, useCreateProject } from './useProjects.js';
+import { RoleBadge } from './RoleBadge.jsx';
 
 export default function ProjectsPage() {
   const { data: projects, isLoading, error } = useProjects();
@@ -30,7 +31,7 @@ export default function ProjectsPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Projects</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
         <p className="text-sm text-ink-500">
           Create a project, upload spreadsheets, and turn each version into a deck.
         </p>
@@ -70,9 +71,12 @@ export default function ProjectsPage() {
         )}
         {projects?.map((p) => (
           <Card key={p.slug} className="p-4">
-            <Link to={`/projects/${p.slug}`} className="font-medium hover:underline">
-              {p.name}
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link to={`/projects/${p.slug}`} className="font-medium hover:underline">
+                {p.name}
+              </Link>
+              <RoleBadge role={p.viewer_role} />
+            </div>
             {p.description && (
               <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">{p.description}</p>
             )}

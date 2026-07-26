@@ -1,12 +1,14 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api.js';
 import { Button } from '../../components/ui/Button.jsx';
+import { CellTag } from '../../components/ui/CellTag.jsx';
 import SlideCarousel from './viewers/SlideCarousel.jsx';
 import SheetGrid from './viewers/SheetGrid.jsx';
 import ReportViewer from './viewers/ReportViewer.jsx';
 import ChatPanel from './ChatPanel.jsx';
+import { useProject } from '../projects/useProjects.js';
 
 const TABS = [
   { id: 'deck', label: 'Deck' },
@@ -20,6 +22,8 @@ export default function DeckViewerPage() {
   const [tab, setTab] = useState('deck');
   const [bust, setBust] = useState(0);
   const qc = useQueryClient();
+  const { data: project } = useProject(slug);
+  const readOnly = project?.viewer_role === 'read';
 
   const download = {
     deck: { href: api.pptxUrl(slug, fileKey, v), label: 'Download .pptx' },
@@ -67,16 +71,12 @@ export default function DeckViewerPage() {
     <div className="mx-auto max-w-7xl space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <Link
-            to={`/projects/${slug}/files/${fileKey}`}
-            className="text-xs text-ink-500 hover:underline"
-          >
-            ← File
-          </Link>
-          <h1 className="mt-1 text-2xl font-bold">Version {v}</h1>
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+            Version <CellTag>{v}</CellTag>
+          </h1>
         </div>
         <div className="flex items-center gap-3">
-          {tab !== 'sheet' && (
+          {tab !== 'sheet' && !readOnly && (
             <>
               <button
                 onClick={discardLatest}
@@ -93,10 +93,14 @@ export default function DeckViewerPage() {
                 Discard all changes
               </button>
               <span
-                className="rounded-full bg-ink-100 px-2 py-0.5 text-xs font-medium text-ink-600 dark:bg-ink-700 dark:text-ink-200"
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                  editCount
+                    ? 'bg-edit-100 text-edit-600 dark:bg-edit-600/30 dark:text-edit-100'
+                    : 'bg-ink-100 text-ink-500 dark:bg-ink-800 dark:text-ink-400'
+                }`}
                 title="Chat edits applied to this file"
               >
-                {editCount}
+                {editCount} edit{editCount === 1 ? '' : 's'}
               </span>
             </>
           )}
@@ -132,7 +136,12 @@ export default function DeckViewerPage() {
         </div>
 
         <div className="lg:sticky lg:top-4 lg:self-start">
-          <ChatPanel slug={slug} target={chatTarget} onPreviewUpdated={onPreviewUpdated} />
+          <ChatPanel
+            slug={slug}
+            target={chatTarget}
+            onPreviewUpdated={onPreviewUpdated}
+            readOnly={readOnly}
+          />
         </div>
       </div>
     </div>

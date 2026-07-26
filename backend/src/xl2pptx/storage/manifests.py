@@ -11,7 +11,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -56,14 +56,34 @@ class FileManifest(BaseModel):
         return None
 
 
+class Collaborator(BaseModel):
+    """A non-owner user granted access to a project."""
+
+    user_id: str
+    username: str
+    role: Literal["read", "write"]
+
+
 class ProjectManifest(BaseModel):
     """A project — a folder under STORAGE_DIR (project.json)."""
 
     slug: str
     name: str
     description: Optional[str] = None
+    owner_id: str
+    owner_username: str                     # denormalized for display, no DB join needed
+    collaborators: list[Collaborator] = Field(default_factory=list)
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
+
+    def role_for(self, user_id: str) -> Optional[Literal["owner", "read", "write"]]:
+        """The caller's access level, or None if they're not a member."""
+        if user_id == self.owner_id:
+            return "owner"
+        for collaborator in self.collaborators:
+            if collaborator.user_id == user_id:
+                return collaborator.role
+        return None
 
 
 # Atomic JSON I/O -------------------------------------------------------------

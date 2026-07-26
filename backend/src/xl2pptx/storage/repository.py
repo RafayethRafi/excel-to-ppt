@@ -21,6 +21,7 @@ from xl2pptx.core.exceptions import (
 )
 from xl2pptx.storage import paths
 from xl2pptx.storage.manifests import (
+    Collaborator,
     FileManifest,
     ProjectManifest,
     VersionEntry,
@@ -47,13 +48,21 @@ class IngestResult(BaseModel):
 
 # Projects --------------------------------------------------------------------
 
-def create_project(name: str, description: str | None = None) -> ProjectManifest:
+def create_project(
+    name: str, description: str | None, owner_id: str, owner_username: str
+) -> ProjectManifest:
     """Create a project folder + project.json. The slug is derived from the name."""
     slug = paths.slugify(name)
     manifest_path = paths.project_manifest_path(slug)
     if manifest_path.exists():
         raise ValidationError(f"Project already exists: {slug}", {"slug": slug})
-    project = ProjectManifest(slug=slug, name=name.strip(), description=description)
+    project = ProjectManifest(
+        slug=slug,
+        name=name.strip(),
+        description=description,
+        owner_id=owner_id,
+        owner_username=owner_username,
+    )
     write_json(manifest_path, project)
     return project
 
@@ -65,13 +74,15 @@ def get_project(slug: str) -> ProjectManifest:
     return project
 
 
-def list_projects() -> list[ProjectManifest]:
+def list_projects(user_id: str) -> list[ProjectManifest]:
+    """Projects the user owns or collaborates on."""
     root = paths.storage_root()
     if not root.exists():
         return []
     projects = [
         p for d in sorted(root.iterdir()) if d.is_dir()
         if (p := read_project_manifest(d / "project.json")) is not None
+        and p.role_for(user_id) is not None
     ]
     return sorted(projects, key=lambda p: p.updated_at, reverse=True)
 
@@ -81,6 +92,38 @@ def _touch_project(slug: str) -> None:
     if project is not None:
         project.updated_at = utc_now_iso()
         write_json(paths.project_manifest_path(slug), project)
+
+
+# Collaborators -----------------------------------------------------------------
+
+def list_collaborators(slug: str) -> list[Collaborator]:
+    return get_project(slug).collaborators
+
+
+def add_collaborator(
+    slug: str, user_id: str, username: str, role: str
+) -> ProjectManifest:
+    """Grant an existing user read/write access to a project (owner-only action)."""
+    project = get_project(slug)
+    if user_id == project.owner_id:
+        raise ValidationError("The project owner already has full access.")
+    others = [c for c in project.collaborators if c.user_id != user_id]
+    others.append(Collaborator(user_id=user_id, username=username, role=role))
+    project.collaborators = others
+    project.updated_at = utc_now_iso()
+    write_json(paths.project_manifest_path(slug), project)
+    return project
+
+
+def remove_collaborator(slug: str, user_id: str) -> ProjectManifest:
+    project = get_project(slug)
+    remaining = [c for c in project.collaborators if c.user_id != user_id]
+    if len(remaining) == len(project.collaborators):
+        raise NotFoundError("Collaborator", user_id)
+    project.collaborators = remaining
+    project.updated_at = utc_now_iso()
+    write_json(paths.project_manifest_path(slug), project)
+    return project
 
 
 # Files -----------------------------------------------------------------------

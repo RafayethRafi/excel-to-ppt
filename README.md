@@ -19,7 +19,14 @@ includes a narrated "what changed" analysis against the previous version.
   never modified. Numbers are always code-owned, so an edit can restyle/reword
   but never change a figure.
 - **Chat**: one chat per project, streamed over SSE, built on LangGraph +
-  Postgres (the only use of a database — see setup below).
+  Postgres.
+- **Auth & collaboration**: multi-user accounts (Postgres-backed), session via
+  an HttpOnly-cookie JWT. Each project has an owner and optional collaborators
+  invited by username with **read** (view only) or **write** (upload + chat)
+  access.
+- **Email** (optional — Brevo SMTP): welcome email on signup, a notification
+  when added as a collaborator, and a real forgot/reset-password flow. Degrades
+  gracefully (logged, no error) if SMTP isn't configured.
 
 ## How it works
 
@@ -62,21 +69,34 @@ GEMINI_API_KEY=your-gemini-api-key
 # GEMINI_FALLBACK_MODEL=gemini-3-flash-preview
 # STORAGE_DIR=data/projects
 
-# Chat editing needs Postgres (the ONLY use of a database). Leave DB_SAVE=false
-# to run without chat. Locally, a Homebrew Postgres with peer auth works with an
-# empty POSTGRES_USER (falls back to the OS user).
+# Auth — required. SECRET_KEY has no default and must be set:
+#   python -c "import secrets; print(secrets.token_urlsafe(32))"
+SECRET_KEY=change-me
+ALLOWED_ORIGINS=["http://localhost:5173","http://localhost:5174"]
+
+# Postgres — required (user accounts), not just for chat. Locally, a Homebrew
+# Postgres with peer auth works with an empty POSTGRES_USER (falls back to the
+# OS user). Tables auto-create at startup (no migrations); startup fails fast
+# if Postgres is unreachable.
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5432
+POSTGRES_USER=
+POSTGRES_PASSWORD=
+POSTGRES_DB=xl2pptx
+# DB_SAVE gates only the chat feature's LangGraph checkpointer (optional;
+# chat degrades gracefully if left false or the checkpointer can't start).
 # DB_SAVE=true
-# POSTGRES_HOST=localhost
-# POSTGRES_PORT=5432
-# POSTGRES_USER=
-# POSTGRES_PASSWORD=
-# POSTGRES_DB=xl2pptx
+
+# Email (optional — Brevo SMTP). Leave blank to disable (logged, no error).
+SMTP_HOST=smtp-relay.brevo.com
+SMTP_PORT=587
+SMTP_LOGIN=
+SMTP_PASSWORD=
+FRONTEND_URL=http://localhost:5174   # used to build the password-reset link
 ```
 
-The rest of the app stays filesystem-first; Postgres is used only for the chat
-transcript + the LangGraph checkpointer. Tables auto-create at startup (no
-migrations). If `DB_SAVE=false` or the DB is unreachable, everything else runs
-and the chat is simply unavailable.
+Everything else (projects, files, decks) stays filesystem-first; Postgres
+backs user accounts plus the chat transcript + LangGraph checkpointer.
 
 Run:
 
@@ -107,7 +127,10 @@ Base URL: `/api/v1`
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /projects` · `GET /projects` · `GET /projects/{slug}` | Project CRUD |
+| `POST /auth/signup` · `login` · `logout` · `GET /auth/me` | Accounts — session is an HttpOnly-cookie JWT |
+| `POST /auth/forgot-password` · `POST /auth/reset-password` | Email a reset link (generic response either way) · redeem it for a new password |
+| `POST /projects` · `GET /projects` · `GET /projects/{slug}` | Project CRUD (caller must own/collaborate to read; response includes `viewer_role`) |
+| `GET/POST /projects/{slug}/collaborators` · `DELETE .../collaborators/{user_id}` | Invite (by username, existing account required) / list / remove — owner-only to manage |
 | `POST /projects/{slug}/files` (multipart `file`) | Upload → ingest version → run pipeline |
 | `GET /projects/{slug}/files` · `.../files/{file_key}` | File manifests (poll for version status) |
 | `GET .../versions/{v}/analysis` \| `changes` \| `snapshot` | Pipeline artifacts (JSON) |
@@ -125,8 +148,12 @@ Base URL: `/api/v1`
 
 ## Notes
 
-- Single-user, no auth — do not expose the backend publicly as-is.
+- Every project/file/chat endpoint requires a session. A caller with no role
+  on a project gets `404` (hides its existence); a `read` collaborator hitting
+  a write-only action (upload, chat) gets `403`.
 - Deck HTML is fully offline (Chart.js and data are inlined); the deck endpoint
-  can be embedded directly in an `<iframe>`.
+  can be embedded directly in an `<iframe>` — the session cookie attaches to
+  the iframe/image/download requests automatically, no frontend token wiring
+  needed.
 - Deeper docs for contributors/AI agents: `backend/CLAUDE.md` and
   `frontend/CLAUDE.md`.

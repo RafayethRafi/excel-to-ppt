@@ -9,9 +9,12 @@ Standing context for anyone (human or AI) working in `excel_to_powerpoint/backen
 ## What this is
 
 Excel/CSV → **AI-designed PowerPoint deck** with **cross-version change
-tracking**. **Filesystem-first: no database, no object storage.** A project is a
-folder; uploads are matched to prior versions **by filename slug** (re-upload =
-next version). AI is **Google Gemini** (`google-genai`), not Anthropic.
+tracking**. **Filesystem-first for project/deck data: no object storage.** A
+project is a folder; uploads are matched to prior versions **by filename
+slug** (re-upload = next version). AI is **Google Gemini** (`google-genai`),
+not Anthropic. **Postgres is required** (not optional) — it backs user
+accounts (multi-user auth + project collaboration) as well as the chat
+transcript/checkpointer; see "Auth + collaboration" below.
 
 ## Architecture
 
@@ -193,3 +196,187 @@ initial commit, so fresh clones crashed with `ModuleNotFoundError`. The package
 (`VersionEntry` includes `artifacts` + `has_changes`; manifests keep ISO-string
 timestamps). The gitignore line is now anchored (`/storage/`). All 9 unit tests
 pass; server boot + project CRUD verified live.
+
+**2026-07-25 — Multi-user auth + project collaboration.** Every project/file/
+chat endpoint now requires a session; each project has an owner and optional
+read/write collaborators.
+
+*Accounts.* `db/models/user.py` (`users` table — username unique, bcrypt
+`hashed_password`) + `db/crud/user.py` (`crud_user`), same shape as
+`db/crud/chat.py`. Session is a **JWT in an HttpOnly cookie**
+(`settings.COOKIE_NAME`), not a bearer token — several endpoints are loaded
+directly by the browser as resources (deck iframe, slide `<img>`, `.pptx`/
+`report.pdf` downloads) and can't attach an `Authorization` header; cookies
+attach to all of these automatically. `core/security.py` adds
+`hash_password`/`verify_password` (bcrypt) and `create_access_token`/
+`decode_access_token` (PyJWT, `HS256`, `settings.SECRET_KEY` — **no default,
+must be set**). `core/deps.py` (new) has `get_current_user` (reads the cookie,
+loads the user). `api/v1/endpoints/auth.py`: `POST /auth/{signup,login,logout}`
++ `GET /auth/me`. `ALLOWED_ORIGINS` defaults to explicit localhost origins now
+(was `["*"]`) — required because `allow_credentials=True` + wildcard origin is
+rejected by browsers for credentialed (cookie) requests.
+
+*Project ownership + collaboration* lives in the **filesystem manifest**, not
+a DB table: `ProjectManifest` (`storage/manifests.py`) gained `owner_id`,
+`owner_username`, and `collaborators: list[Collaborator]` (`{user_id,
+username, role: "read"|"write"}`), plus `role_for(user_id)` →
+`"owner"|"read"|"write"|None`. `storage/repository.py` gained
+`add_collaborator`/`remove_collaborator`/`list_collaborators`;
+`create_project`/`list_projects` now take the caller's identity. Invites are
+**by username, immediate, no email/pending state** — the invited username
+must already have an account (sign up first); this matches the app's no-email
+pragmatic style.
+
+*Authorization* — `core/deps.py`: `require_project_role("read"|"write")`
+(factory) and `require_project_owner` resolve the project by the `slug` path
+param and check `role_for(current_user.id)`. **A caller with no role gets 404
+(hides project existence); a member whose role is too low gets 403** — e.g. a
+`read` collaborator hitting an upload/chat-write endpoint. Every route in
+`projects.py`/`files.py`/`chat.py` now carries one of these as a `Depends()`
+(module-level `_read`/`_write` aliases in each file). `GET /projects` and
+`GET /projects/{slug}` responses carry a computed `viewer_role` (not
+persisted) so the frontend can gate UI without a second call. New endpoints:
+`POST/GET/DELETE /projects/{slug}/collaborators[/…]` (management is
+owner-only via `require_project_owner`).
+
+*Startup* (`main.py`) — Postgres bootstrap (`db.init_db.check_and_create_db`
++ `init_models`) now runs **unconditionally and fatally** (renamed
+`_init_core_db`; was folded into the old, `DB_SAVE`-gated, non-fatal
+`_init_chat_db`). `DB_SAVE` now gates *only* the LangGraph checkpointer pool
+(renamed `_init_chat_checkpointer`) — that piece alone still degrades
+non-fatally, since chat remains optional while accounts are not.
+
+*Tests* — `tests/conftest.py` gained a session-scoped `_init_db` fixture
+(creates tables directly, since `ASGITransport` doesn't run the app's
+`lifespan`), an autouse `_isolate_storage` fixture (monkeypatches
+`settings.STORAGE_DIR` to `tmp_path` so tests don't write into the real
+`data/projects`), and a `client_factory` fixture (independent cookie jars —
+needed to test owner/collaborator interactions between two logged-in users
+in one test). `pyproject.toml` pins
+`asyncio_default_fixture_loop_scope`/`asyncio_default_test_loop_scope` to
+`"session"` — the module-level `async_engine` (`db/session.py`) is bound to
+whichever event loop first uses it, so pytest-asyncio's default per-test loop
+caused `asyncpg`/`RuntimeError: ... attached to a different loop` failures
+until pinned. `tests/test_auth.py` + `tests/test_collaboration.py` (16 new
+tests) use the lightweight `DELETE .../chat` endpoint to probe write
+permission (same `require_project_role("write")` dependency as
+upload/chat-stream, without triggering the Excel→PPTX pipeline). **Running
+the test suite now requires a reachable local Postgres** (same as running the
+app), not just for chat as before.
+
+**2026-07-26 — Transactional email (Brevo HTTP API): welcome, invite,
+password reset.** `services/email_service.py` (new): `send_email(to,
+subject, html_body)` POSTs to Brevo's REST API
+(`https://api.brevo.com/v3/smtp/email`) via `httpx`, plus three plain
+f-string HTML templates (`welcome_email_html`, `collaborator_invite_html`,
+`password_reset_html`) — no templating layer, matches the rest of the app's
+"don't add abstractions beyond what's needed." **HTTP API, not SMTP** — the
+first implementation used `aiosmtplib` over SMTP (587/STARTTLS), but SMTP
+ports (587/465/25) turned out to be blocked outbound in this dev sandbox
+while HTTPS wasn't; Brevo's REST API rides HTTPS instead, so it works
+regardless of that restriction and is generally more firewall-friendly in
+production too. **Optional integration**, same convention as
+`DB_SAVE`/`ENABLE_AI`: `settings.email_enabled` is `BREVO_API_KEY and
+EMAIL_FROM_ADDRESS` both set; if not, `send_email` logs and no-ops rather
+than failing the caller. Sends are always scheduled via FastAPI
+`BackgroundTasks` from the endpoint (never awaited inline), so network
+latency/failures never touch the HTTP response.
+
+Two Brevo credential gotchas hit while wiring this up, worth remembering:
+the SMTP key (`xsmtpsib-...`, from the "SMTP" tab) is **not** the same
+credential as the v3 API key (`xkeysib-...`, from the "API Keys" tab) — the
+API rejects the SMTP-style key with `401 Key not found`. Separately, Brevo
+accounts can have an IP allowlist (Settings → Security → Authorised IPs);
+a new/unrecognized calling IP gets `401` with a message naming the IP and a
+link to authorize it.
+
+*Schema*: `User` (`db/models/user.py`) gained `email: Optional[str]`
+(nullable — accounts predating this column have `NULL`; the API always
+requires one for new signups via `SignupRequest.email: EmailStr`, enforced at
+the request-schema layer, not the DB) and `token_version: int` (default 0,
+bumped on password reset). `db/init_db.py`'s `additive_columns` adds both
+columns idempotently, plus a **partial** unique index on `email` (`WHERE
+email IS NOT NULL`) so existing `NULL`-email rows don't collide. Verified
+live: the additive migration ran cleanly against a dev DB that already had
+real (non-test) accounts — they kept `email=NULL, token_version=0` and the
+app booted fine.
+
+*Session/reset tokens*: `core/security.py`'s `create_access_token` now
+embeds `token_version`; `core/deps.py`'s `get_current_user` rejects a cookie
+whose `token_version` doesn't match the DB row — so a password reset
+invalidates every other logged-in session, not just the reset link itself.
+New pair `create_password_reset_token`/`decode_password_reset_token`: same
+JWT machinery, distinct `purpose: "password_reset"` claim (can't be replayed
+as a session cookie or vice versa), `PASSWORD_RESET_TOKEN_EXPIRE_MINUTES`
+(default 30) expiry, and the reset token's own `token_version` snapshot means
+redeeming it (which bumps `token_version`) makes the same link a 401 on a
+second use — verified via `tests/test_auth.py::test_reset_password_token_is_single_use`.
+
+*Endpoints* (`api/v1/endpoints/auth.py`): `POST /auth/forgot-password`
+`{email}` — **always returns the same generic message** regardless of
+whether the email has an account (no user enumeration); schedules the reset
+email only if it does. `POST /auth/reset-password` `{token, new_password}` —
+decodes + validates the reset token, sets the new (bcrypt) password, bumps
+`token_version`. `POST /auth/signup` now also schedules a welcome email.
+`POST /projects/{slug}/collaborators` (`api/v1/endpoints/projects.py`)
+schedules an invite email to the invited user if they have one on file
+(silently skipped for legacy no-email accounts).
+
+*Config*: `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS` (**required** — must be a
+sender verified in Brevo; no SMTP-login fallback like the old implementation
+had, since the API key and SMTP login are different credentials entirely),
+`EMAIL_FROM_NAME`, `FRONTEND_URL` (builds the reset-password link).
+Live-verified end-to-end with real Brevo credentials: signup → welcome email
+delivered, forgot-password → reset email delivered, reset-link redemption →
+new password works, old password/sessions rejected.
+
+*Tests*: `tests/conftest.py` gained an autouse `_disable_email` fixture
+(clears `settings.BREVO_API_KEY` via monkeypatch) — **required** because
+`.env` may hold a real Brevo API key for local dev; without it the test
+suite would send live email on every signup. `tests/test_auth.py` mints
+reset tokens directly via `core.security.create_password_reset_token` (no
+real inbox to read in an automated test).
+
+*Frontend*: `SignupPage` gained an email field; new `ForgotPasswordPage`
+(generic success message, mirrors the backend) and `ResetPasswordPage`
+(reads `?token=` via `useSearchParams`); `LoginPage` gained a "Forgot
+password?" link. `lib/api.js`: `signup(username, email, password)`,
+`forgotPassword(email)`, `resetPassword(token, newPassword)`.
+
+**2026-07-26 — Collaborator invite dropdown + two auth bugs found while
+verifying it live.** `POST /projects/{slug}/collaborators`'s `username`
+field used to be free-typed; owners now pick from a dropdown of real
+accounts. New `GET /projects/{slug}/collaborators/available` (owner-only,
+`api/v1/endpoints/projects.py`) returns every active user **except** the
+current owner + existing collaborators (`db/crud/user.py`'s new
+`list_all`, filtered in Python — no dedicated SQL exclusion query, the user
+table is small). Frontend: `useAvailableCollaborators` (`useProjects.js`),
+wired into `CollaboratorsPanel.jsx`'s invite form as a `<select>`; both
+`useAddCollaborator`/`useRemoveCollaborator` now also invalidate the
+`available-collaborators` query key so the dropdown stays in sync.
+
+Driving this live (fast automated signup → immediate project creation)
+surfaced two real, previously-latent bugs, both now fixed:
+
+1. **Auth race in `AuthContext.jsx`**: the global 401 handler (registered
+   on mount, used to detect session expiry) could fire from the *initial*
+   pre-login `/auth/me` probe if that request's 401 resolved late — wiping
+   out a session a fast signup/login had *just* established a moment
+   earlier, bouncing the user straight back to `/login`. Fixed two ways:
+   the global handler is now registered only *after* the initial check
+   settles (not before), and a `sessionEstablishedRef` guards the initial
+   check's own `.then`/`.catch` from overwriting a user that a real
+   login/signup already set.
+2. **Read-after-write bug in `auth.py`**: `signup` and `reset_password`
+   relied on `get_async_db`'s post-yield `await session.commit()` to
+   persist their write, but a fast follow-up request (e.g. the projects
+   list loading immediately after signup) could reach the server and read
+   via a *different* DB session before that commit had actually landed —
+   a legitimate 401/failure, not a client-side race. Both endpoints now
+   call `await db.commit()` explicitly right after the write, before
+   returning, instead of trusting the dependency's cleanup timing.
+
+Both were reproducible reliably via a fast scripted Playwright flow (signup
+→ immediately load `/`) even though slower, human-paced interaction rarely
+triggers either. Worth remembering when adding new endpoints that mutate a
+user row and are followed by an immediate client-side redirect/refetch.

@@ -34,6 +34,11 @@ dependencies = [
     "langgraph-checkpoint-postgres>=2.0.7",
     "langchain-core>=0.3.20",
     "langchain-google-genai>=2.0.0",
+    # Auth
+    "pyjwt>=2.9.0",
+    "bcrypt>=4.2.0",
+    # Email (Brevo HTTP API via httpx, already a dependency above)
+    "email-validator>=2.2.0",
 ]
 
 [project.optional-dependencies]
@@ -52,6 +57,11 @@ packages = ["src/xl2pptx"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# One event loop for the whole session: the SQLAlchemy async_engine (db/session.py)
+# is a module-level singleton bound to whichever loop first uses it, so per-test
+# loops (pytest-asyncio's default) cause "attached to a different loop" errors.
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
 
 [tool.ruff]

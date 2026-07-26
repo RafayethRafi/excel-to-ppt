@@ -1,7 +1,9 @@
 """Project edit-chat API — SSE streaming + transcript.
 
-One chat per project (no auth). `POST /projects/{slug}/chat/stream` runs the
-edit LangGraph and multiplexes its output into SSE frames:
+One chat per project, scoped by project membership (read can view the
+transcript, write can send messages / clear it). `POST
+/projects/{slug}/chat/stream` runs the edit LangGraph and multiplexes its
+output into SSE frames:
 
   - `ai_message_token`  one token of the assistant's reply (streamed live)
   - `edit_status`       progress while an edit re-renders            (M3+)
@@ -17,7 +19,7 @@ the endpoint returns a friendly error frame instead of crashing.
 
 import json
 
-from fastapi import APIRouter, Body, Request
+from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import AIMessageChunk, HumanMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -27,16 +29,20 @@ from xl2pptx.api.v1.schemas.chat import (
     ChatMessagesResponse,
     ChatStreamRequest,
 )
+from xl2pptx.core.deps import require_project_role
 from xl2pptx.core.logging_config import get_logger
 from xl2pptx.db.crud.chat import crud_chat
 from xl2pptx.db.session import AsyncSessionLocal
 from xl2pptx.llm.utils.checkpoint_serde import xl2pptx_serde
 from xl2pptx.llm.workflows.edit_workflow.graph import build_graph
-from xl2pptx.storage import repository
+from xl2pptx.storage.manifests import ProjectManifest
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+_read = require_project_role("read")
+_write = require_project_role("write")
 
 
 def _sse(payload: dict) -> str:
@@ -44,9 +50,8 @@ def _sse(payload: dict) -> str:
 
 
 @router.get("/{slug}/chat/messages", response_model=ChatMessagesResponse)
-async def get_chat_messages(slug: str):
+async def get_chat_messages(slug: str, _project: ProjectManifest = Depends(_read)):
     """The project's chat transcript (oldest first)."""
-    repository.get_project(slug)  # 404 if the project doesn't exist
     async with AsyncSessionLocal() as db:
         rows = await crud_chat.list_messages(db, slug)
         return ChatMessagesResponse(
@@ -65,9 +70,8 @@ async def get_chat_messages(slug: str):
 
 
 @router.delete("/{slug}/chat")
-async def clear_chat(slug: str, request: Request):
+async def clear_chat(slug: str, request: Request, _project: ProjectManifest = Depends(_write)):
     """Clear the project's transcript + checkpointed working memory."""
-    repository.get_project(slug)
     async with AsyncSessionLocal() as db:
         removed = await crud_chat.clear(db, slug)
         await db.commit()
@@ -83,9 +87,13 @@ async def clear_chat(slug: str, request: Request):
 
 
 @router.post("/{slug}/chat/stream")
-async def chat_stream(slug: str, request: Request, body: ChatStreamRequest = Body(...)):
+async def chat_stream(
+    slug: str,
+    request: Request,
+    body: ChatStreamRequest = Body(...),
+    _project: ProjectManifest = Depends(_write),
+):
     """Stream one edit-chat turn via SSE."""
-    repository.get_project(slug)  # 404 if the project doesn't exist
     question = body.question
     target = body.target.model_dump() if body.target else None
 

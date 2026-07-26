@@ -1,4 +1,5 @@
-"""Main application entry point (filesystem-first; no DB)."""
+"""Main application entry point (filesystem-first for projects/decks; Postgres
+required for user accounts + the chat feature)."""
 
 import os
 import time
@@ -20,39 +21,50 @@ from xl2pptx.core.security import verify_swagger_credentials
 logger = get_logger(__name__)
 
 
-async def _init_chat_db(app: FastAPI) -> None:
-    """Bring up the chat DB + LangGraph checkpointer (gated by DB_SAVE).
+async def _init_core_db() -> None:
+    """Create/verify Postgres + the SQLAlchemy tables (users, chat_messages).
+
+    Fatal on failure: logging in requires the `users` table, so an unreachable
+    Postgres must stop startup rather than silently degrade.
+    """
+    from xl2pptx.db.init_db import check_and_create_db, init_models
+
+    await check_and_create_db()
+    await init_models()
+    logger.info("Postgres ready (users, chat_messages)")
+
+
+async def _init_chat_checkpointer(app: FastAPI) -> None:
+    """Bring up the LangGraph checkpointer pool for the edit-chat (gated by DB_SAVE).
 
     Non-fatal: on any failure the chat is simply unavailable (db_manager stays
-    None) while the rest of the filesystem-first app runs normally.
+    None) while the rest of the app — including auth — runs normally.
     """
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
     from xl2pptx.db.db_manager import DatabaseManager
-    from xl2pptx.db.init_db import check_and_create_db, init_models
     from xl2pptx.llm.utils.checkpoint_serde import xl2pptx_serde
 
-    await check_and_create_db()
-    await init_models()
     db_manager = DatabaseManager(settings.DATABASE_URL)
     await db_manager.initialize()
     # Create the checkpointer's own tables once.
     async with db_manager.get_connection() as conn:
         await AsyncPostgresSaver(conn, serde=xl2pptx_serde).setup()
     app.state.db_manager = db_manager
-    logger.info("Chat DB + checkpointer ready")
+    logger.info("Chat checkpointer ready")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logging()
     settings.storage_root.mkdir(parents=True, exist_ok=True)
+    await _init_core_db()
     app.state.db_manager = None
     if settings.DB_SAVE:
         try:
-            await _init_chat_db(app)
+            await _init_chat_checkpointer(app)
         except Exception as e:  # noqa: BLE001 — chat is optional; app still runs
-            logger.error(f"Chat DB init failed ({e}); chat disabled")
+            logger.error(f"Chat checkpointer init failed ({e}); chat disabled")
             app.state.db_manager = None
     logger.info(
         f"Started {settings.PROJECT_NAME} v{settings.VERSION} — storage={settings.storage_root}"

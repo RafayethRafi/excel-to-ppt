@@ -23,3 +23,43 @@ export function useCreateProject() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['projects'] }),
   });
 }
+
+export function useCollaborators(slug) {
+  return useQuery({
+    queryKey: ['collaborators', slug],
+    queryFn: () => api.listCollaborators(slug),
+    enabled: !!slug,
+  });
+}
+
+// Existing users not already on the project (owner-only) — populates the
+// invite dropdown so owners pick a real account instead of typing a username.
+export function useAvailableCollaborators(slug, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: ['available-collaborators', slug],
+    queryFn: () => api.listAvailableCollaborators(slug),
+    enabled: !!slug && enabled,
+  });
+}
+
+export function useAddCollaborator(slug) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ username, role }) => api.addCollaborator(slug, username, role),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['collaborators', slug] });
+      qc.invalidateQueries({ queryKey: ['available-collaborators', slug] });
+    },
+  });
+}
+
+export function useRemoveCollaborator(slug) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (userId) => api.removeCollaborator(slug, userId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['collaborators', slug] });
+      qc.invalidateQueries({ queryKey: ['available-collaborators', slug] });
+    },
+  });
+}

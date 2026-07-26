@@ -26,7 +26,32 @@ class Settings(BaseSettings):
 
     # API
     API_V1_STR: str = "/api/v1"
-    ALLOWED_ORIGINS: list[str] = ["*"]
+    # "*" can't be used with allow_credentials=True (cookies) — list real
+    # frontend origins here; override in .env for other environments.
+    ALLOWED_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:5174"]
+
+    # Auth — JWT carried in an HttpOnly cookie (not a bearer token), because
+    # several endpoints are loaded directly by the browser as resources
+    # (deck iframe, slide images, .pptx/report.pdf downloads) and can't
+    # attach an Authorization header; cookies attach to those automatically.
+    SECRET_KEY: str
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+    COOKIE_NAME: str = "xl2pptx_session"
+    COOKIE_SECURE: bool = False  # set True once served over HTTPS
+    PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 30
+
+    # Email (Brevo transactional HTTP API — not SMTP). SMTP ports (587/465/25)
+    # are commonly blocked outbound in sandboxed/containerized environments
+    # even when HTTPS isn't, so email goes over Brevo's REST API instead.
+    # Optional integration, same "degrade gracefully" convention as DB_SAVE/
+    # ENABLE_AI: if BREVO_API_KEY/EMAIL_FROM_ADDRESS are unset, sends are
+    # skipped (logged) rather than failing the calling request.
+    BREVO_API_KEY: str = ""
+    EMAIL_FROM_ADDRESS: str = ""   # must be a sender verified in Brevo
+    EMAIL_FROM_NAME: str = "xl2pptx"
+    # Used to build links in emails (e.g. the password-reset link).
+    FRONTEND_URL: str = "http://localhost:5174"
 
     # Storage (the filesystem is the database) --------------------------------
     # Root under which every project folder lives. Relative paths resolve
@@ -46,9 +71,11 @@ class Settings(BaseSettings):
     GEMINI_CHAT_MODEL: str = ""
     ENABLE_AI: bool = True
 
-    # Postgres — chat transcript (SQLAlchemy) + LangGraph checkpointer (psycopg).
-    # The rest of the app stays filesystem-first; the DB is ONLY for the chat.
-    # DB_SAVE gates all DB startup work — leave false to run without chat.
+    # Postgres — required for user accounts (SQLAlchemy), plus the chat
+    # transcript + LangGraph checkpointer (psycopg). Everything else (projects,
+    # files, decks) stays filesystem-first. DB_SAVE gates only the chat-specific
+    # LangGraph checkpointer setup — leave false to run without chat; accounts/
+    # login still require Postgres to be reachable regardless of this flag.
     DB_SAVE: bool = False
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
@@ -81,6 +108,10 @@ class Settings(BaseSettings):
     def google_api_key(self) -> str:
         """Prefer GEMINI_API_KEY, fall back to GOOGLE_API_KEY."""
         return self.GEMINI_API_KEY or self.GOOGLE_API_KEY
+
+    @property
+    def email_enabled(self) -> bool:
+        return bool(self.BREVO_API_KEY and self.EMAIL_FROM_ADDRESS)
 
     @property
     def storage_root(self) -> Path:

@@ -2,7 +2,9 @@
 
 Mirrors blackbox365: `create_all` only creates MISSING tables; columns added to a
 model after its table exists are applied via idempotent `additive_columns`.
-Everything here is gated by `settings.DB_SAVE` at the call site (main.py lifespan).
+Called unconditionally from main.py's lifespan (accounts require Postgres
+regardless of `settings.DB_SAVE`, which gates only the chat checkpointer) — an
+unreachable Postgres surfaces here as a startup-halting exception.
 """
 
 import asyncpg
@@ -52,6 +54,11 @@ async def init_models() -> None:
     # Idempotent additive column migrations for tables that already exist.
     additive_columns: list[str] = [
         # e.g. "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS edits jsonb NOT NULL DEFAULT '[]'::jsonb",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0",
+        # Partial index: enforces uniqueness among real addresses while tolerating
+        # NULL email on accounts created before this column existed.
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email_unique ON users (email) WHERE email IS NOT NULL",
     ]
     for stmt in additive_columns:
         try:

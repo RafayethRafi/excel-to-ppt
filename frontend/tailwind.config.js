@@ -5,32 +5,52 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Teal-ink — the ledger stamp. Primary actions, active nav, links.
         brand: {
-          50: '#eff6ff',
-          100: '#dbeafe',
-          500: '#2563eb',
-          600: '#1d4ed8',
-          700: '#1e40af',
+          50: '#EAF3F1',
+          100: '#D2E6E2',
+          200: '#A6CDC6',
+          300: '#79B4A9',
+          400: '#4C9B8D',
+          500: '#1F5F5B',
+          600: '#194B48',
+          700: '#123634',
         },
+        // Warm paper-to-ink neutrals — replaces the stock slate scale.
         ink: {
-          900: '#0f172a',
-          700: '#334155',
-          500: '#64748b',
-          300: '#cbd5e1',
-          200: '#e2e8f0',
-          100: '#f1f5f9',
-          50: '#f8fafc',
+          50: '#FAF8F3',
+          100: '#F1EDE3',
+          200: '#E5DFD1',
+          300: '#D2CAB8',
+          400: '#B0A78F',
+          500: '#8C8371',
+          600: '#6B6355',
+          700: '#4A443A',
+          800: '#2E2A24',
+          900: '#1A1815',
         },
-        positive: '#059669',
-        danger: '#dc2626',
-        warning: '#d97706',
+        // Mustard — the highlighter dab. Applied edits, changed content.
+        edit: {
+          50: '#FBF3DE',
+          100: '#F5E4B8',
+          500: '#C99A2E',
+          600: '#A67D22',
+        },
+        positive: '#3F7D53',
+        danger: '#B3432B',
+        warning: '#C99A2E',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
         mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       boxShadow: {
-        card: '0 1px 2px rgba(15,23,42,0.04), 0 1px 3px rgba(15,23,42,0.03)',
+        card: '0 1px 2px rgba(26,24,21,0.04)',
+      },
+      backgroundImage: {
+        // A faint ledger-rule texture — used sparingly (sidebar only).
+        rule: 'repeating-linear-gradient(to bottom, transparent, transparent 27px, rgba(26,24,21,0.05) 28px)',
+        'rule-dark': 'repeating-linear-gradient(to bottom, transparent, transparent 27px, rgba(250,248,243,0.06) 28px)',
       },
     },
   },

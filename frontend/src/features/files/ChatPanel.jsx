@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api.js';
 import { Button } from '../../components/ui/Button.jsx';
 import { Spinner } from '../../components/ui/Spinner.jsx';
+import { CellTag } from '../../components/ui/CellTag.jsx';
 
 // One chat per project. The `target` (what the viewer has open) is sent with each
 // turn so the assistant edits the file you're looking at. On `preview_updated`
 // the parent reloads the affected viewer.
-export default function ChatPanel({ slug, target, onPreviewUpdated }) {
+export default function ChatPanel({ slug, target, onPreviewUpdated, readOnly = false }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -78,8 +79,8 @@ export default function ChatPanel({ slug, target, onPreviewUpdated }) {
         <div>
           <h3 className="text-sm font-semibold">Assistant</h3>
           {target && (
-            <p className="text-[11px] text-ink-500">
-              editing: {target.artifact} · v{target.version}
+            <p className="flex items-center gap-1 text-[11px] text-ink-500">
+              editing: {target.artifact} · <CellTag>{target.version}</CellTag>
             </p>
           )}
         </div>
@@ -106,24 +107,30 @@ export default function ChatPanel({ slug, target, onPreviewUpdated }) {
       </div>
 
       <div className="border-t border-ink-200 dark:border-ink-700 p-3">
-        <div className="flex items-end gap-2">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                send();
-              }
-            }}
-            rows={2}
-            placeholder="Ask for a change…"
-            className="flex-1 resize-none rounded-lg border border-ink-200 dark:border-ink-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
-          />
-          <Button onClick={send} disabled={streaming || !input.trim()}>
-            {streaming ? <Spinner /> : 'Send'}
-          </Button>
-        </div>
+        {readOnly ? (
+          <p className="text-xs text-ink-500">
+            You have read-only access to this project — ask the owner for write access to use the assistant.
+          </p>
+        ) : (
+          <div className="flex items-end gap-2">
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+              rows={2}
+              placeholder="Ask for a change…"
+              className="flex-1 resize-none rounded-lg border border-ink-200 dark:border-ink-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
+            />
+            <Button onClick={send} disabled={streaming || !input.trim()}>
+              {streaming ? <Spinner /> : 'Send'}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );
