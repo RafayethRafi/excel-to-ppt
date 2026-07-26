@@ -16,6 +16,10 @@ class ChatTarget(BaseModel):
 class ChatStreamRequest(BaseModel):
     question: str
     target: Optional[ChatTarget] = None
+    # Frontend model id (see agent.CHAT_MODEL_CHOICES) — unknown/missing
+    # values fall back to the configured default, never reach the provider
+    # call unvalidated.
+    model: Optional[str] = None
 
 
 class ChatMessageOut(BaseModel):

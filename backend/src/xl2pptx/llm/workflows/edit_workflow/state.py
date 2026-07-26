@@ -35,9 +35,17 @@ class EditState(BaseModel):
     # agent edits the thing the user is looking at. {file_key, version, artifact}.
     target: Optional[dict] = None
 
+    # Frontend-facing model id requested for this turn (see agent.py's
+    # CHAT_MODEL_CHOICES); resolved to a real Gemini model id inside the node.
+    model: Optional[str] = None
+
     # The assistant's reply for this turn.
     answer: str = ""
 
     # Artifacts changed THIS turn (plain overwrite — no `add` reducer, so stale
     # edits never leak across turns via the checkpointer).
     edits: list[EditRecord] = Field(default_factory=list)
+
+    # The real Gemini model id that actually answered this turn (may differ
+    # from the request if a transient failure triggered the fallback model).
+    model_used: str = ""

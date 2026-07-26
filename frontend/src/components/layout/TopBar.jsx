@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { toggleTheme } from '../../lib/theme.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { Button } from '../ui/Button.jsx';
+import { Avatar } from '../ui/Avatar.jsx';
 import Breadcrumbs from './Breadcrumbs.jsx';
 
 export default function TopBar({ onMenuClick }) {
@@ -32,9 +33,7 @@ export default function TopBar({ onMenuClick }) {
         {user && (
           <>
             <span className="hidden items-center gap-2 sm:flex">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-500 text-xs font-semibold text-white">
-                {initial}
-              </span>
+              <Avatar initial={initial} size={24} />
               <span className="text-sm text-ink-600 dark:text-ink-300">{user.username}</span>
             </span>
             <Button variant="ghost" onClick={handleLogout}>

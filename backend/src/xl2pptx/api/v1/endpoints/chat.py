@@ -6,9 +6,11 @@ transcript, write can send messages / clear it). `POST
 output into SSE frames:
 
   - `ai_message_token`  one token of the assistant's reply (streamed live)
-  - `edit_status`       progress while an edit re-renders            (M3+)
+  - `model_info`        which model is/was used this turn (requested up
+                         front, or a fallback notice mid-turn)
+  - `edit_status`       live progress while an edit tool runs/re-renders
   - `preview_updated`   an artifact changed → the viewer should reload (M3+)
-  - `done`              turn summary (answer + edits)
+  - `done`              turn summary (answer + edits + model_used)
   - `error`             the generator blew up / chat is unavailable
 
 Transcript rows live in Postgres (`chat_messages`, keyed by project_slug); the
@@ -35,6 +37,10 @@ from xl2pptx.db.crud.chat import crud_chat
 from xl2pptx.db.session import AsyncSessionLocal
 from xl2pptx.llm.utils.checkpoint_serde import xl2pptx_serde
 from xl2pptx.llm.workflows.edit_workflow.graph import build_graph
+from xl2pptx.llm.workflows.edit_workflow.nodes.agent import (
+    CHAT_MODEL_LABELS,
+    resolve_chat_model,
+)
 from xl2pptx.storage.manifests import ProjectManifest
 
 logger = get_logger(__name__)
@@ -96,6 +102,7 @@ async def chat_stream(
     """Stream one edit-chat turn via SSE."""
     question = body.question
     target = body.target.model_dump() if body.target else None
+    model = resolve_chat_model(body.model)
 
     db_manager = getattr(request.app.state, "db_manager", None)
 
@@ -103,6 +110,13 @@ async def chat_stream(
         if db_manager is None:
             yield _sse({"type": "error", "message": "Chat is unavailable (database not configured)."})
             return
+
+        yield _sse({
+            "type": "model_info",
+            "model": model,
+            "label": CHAT_MODEL_LABELS.get(model, model),
+            "status": "using",
+        })
 
         # Persist the user's message up front (own session — outside DI scope).
         try:
@@ -123,11 +137,12 @@ async def chat_stream(
                     "project_slug": slug,
                     "question": question,
                     "target": target,
+                    "model": model,
                     "messages": [HumanMessage(content=question)],
                 }
 
                 async for mode, chunk in graph.astream(
-                    turn_input, config=config, stream_mode=["messages", "updates"]
+                    turn_input, config=config, stream_mode=["messages", "custom"]
                 ):
                     if mode == "messages":
                         msg, metadata = chunk
@@ -140,15 +155,23 @@ async def chat_stream(
                             raw = "".join(p.get("text", "") for p in raw if isinstance(p, dict))
                         if raw:
                             yield _sse({"type": "ai_message_token", "content": raw})
-                    elif mode == "updates":
-                        for node_out in (chunk or {}).values():
-                            for status in (node_out or {}).get("edit_status", []) or []:
-                                yield _sse({"type": "edit_status", "message": status})
+                    elif mode == "custom":
+                        if "edit_status" in (chunk or {}):
+                            yield _sse({"type": "edit_status", "message": chunk["edit_status"]})
+                        elif "model_info" in (chunk or {}):
+                            info = chunk["model_info"]
+                            yield _sse({
+                                "type": "model_info",
+                                "model": info.get("model"),
+                                "label": CHAT_MODEL_LABELS.get(info.get("model"), info.get("model")),
+                                "status": info.get("status"),
+                            })
 
                 final = await graph.aget_state(config)
                 values = dict(final.values) if final and final.values else {}
 
             answer = values.get("answer", "")
+            model_used = values.get("model_used", model)
             edits = [
                 e.model_dump() if hasattr(e, "model_dump") else e
                 for e in values.get("edits", []) or []
@@ -173,7 +196,13 @@ async def chat_stream(
             except Exception as e:  # noqa: BLE001
                 logger.error(f"Persisting assistant message failed: {e}", exc_info=True)
 
-            yield _sse({"type": "done", "answer": answer, "edits": edits})
+            yield _sse({
+                "type": "done",
+                "answer": answer,
+                "edits": edits,
+                "model": model_used,
+                "model_label": CHAT_MODEL_LABELS.get(model_used, model_used),
+            })
         except Exception as e:  # noqa: BLE001
             logger.error(f"Chat stream failed: {e}", exc_info=True)
             yield _sse({"type": "error", "message": str(e)})

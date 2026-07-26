@@ -86,14 +86,23 @@ export const api = {
   // Project edit-chat
   getChatMessages: (slug) => request(`/projects/${enc(slug)}/chat/messages`),
   clearChat: (slug) => request(`/projects/${enc(slug)}/chat`, { method: 'DELETE' }),
-  // SSE streaming turn. Calls the on* handlers as frames arrive; resolves when done.
-  streamChat: async (slug, { question, target }, handlers = {}) => {
-    const res = await fetch(`${config.apiBaseUrl}/projects/${enc(slug)}/chat/stream`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, target }),
-      credentials: 'include',
-    });
+  // SSE streaming turn. Calls the on* handlers as frames arrive; resolves when
+  // done. Pass `signal` (from an AbortController) to let the caller stop a
+  // turn mid-stream — an abort resolves quietly instead of surfacing onError.
+  streamChat: async (slug, { question, target, model }, handlers = {}, signal) => {
+    let res;
+    try {
+      res = await fetch(`${config.apiBaseUrl}/projects/${enc(slug)}/chat/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question, target, model }),
+        credentials: 'include',
+        signal,
+      });
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      throw e;
+    }
     if (res.status === 401) onUnauthorized?.();
     if (!res.ok || !res.body) {
       throw new Error(`chat stream failed (${res.status})`);
@@ -101,28 +110,34 @@ export const api = {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      // SSE frames are separated by a blank line.
-      const frames = buffer.split('\n\n');
-      buffer = frames.pop() ?? '';
-      for (const frame of frames) {
-        const line = frame.split('\n').find((l) => l.startsWith('data:'));
-        if (!line) continue;
-        let msg;
-        try {
-          msg = JSON.parse(line.slice(5).trim());
-        } catch {
-          continue;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        // SSE frames are separated by a blank line.
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() ?? '';
+        for (const frame of frames) {
+          const line = frame.split('\n').find((l) => l.startsWith('data:'));
+          if (!line) continue;
+          let msg;
+          try {
+            msg = JSON.parse(line.slice(5).trim());
+          } catch {
+            continue;
+          }
+          if (msg.type === 'ai_message_token') handlers.onToken?.(msg.content);
+          else if (msg.type === 'model_info') handlers.onModelInfo?.(msg);
+          else if (msg.type === 'edit_status') handlers.onEditStatus?.(msg.message);
+          else if (msg.type === 'preview_updated') handlers.onPreviewUpdated?.(msg);
+          else if (msg.type === 'done') handlers.onDone?.(msg);
+          else if (msg.type === 'error') handlers.onError?.(msg.message);
         }
-        if (msg.type === 'ai_message_token') handlers.onToken?.(msg.content);
-        else if (msg.type === 'edit_status') handlers.onEditStatus?.(msg.message);
-        else if (msg.type === 'preview_updated') handlers.onPreviewUpdated?.(msg);
-        else if (msg.type === 'done') handlers.onDone?.(msg);
-        else if (msg.type === 'error') handlers.onError?.(msg.message);
       }
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      throw e;
     }
   },
 
