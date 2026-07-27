@@ -82,7 +82,13 @@ async def _rewrite_body(body: str, instruction: str) -> str:
 
 
 async def apply_deck_edit(
-    project_slug: str, file_key: str, version: int, instruction: str
+    project_slug: str,
+    file_key: str,
+    version: int,
+    instruction: str,
+    *,
+    user_id: str | None = None,
+    username: str | None = None,
 ) -> dict:
     """Rewrite the deck per `instruction`, re-render, and write the edited copy.
 
@@ -110,7 +116,9 @@ async def apply_deck_edit(
     (ed / "deck.html").write_text(full_html, encoding="utf-8")
     pptx_export_service.pngs_to_pptx(pngs, ed / "deck.pptx")
     preview_service.save_slides(project_slug, file_key, version, pngs, to_edited=True)
-    edit_history_service.snapshot_after_edit(project_slug, file_key, version, "deck")
+    edit_history_service.snapshot_after_edit(
+        project_slug, file_key, version, "deck", user_id=user_id, username=username
+    )
 
     logger.info("Applied deck edit to %s/v%d (%d slides)", file_key, version, len(pngs))
     return {"artifact": "deck", "file_key": file_key, "version": version}

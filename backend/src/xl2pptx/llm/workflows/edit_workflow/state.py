@@ -35,6 +35,11 @@ class EditState(BaseModel):
     # agent edits the thing the user is looking at. {file_key, version, artifact}.
     target: Optional[dict] = None
 
+    # Whoever sent this turn — attributed onto any edit it triggers (see
+    # edit_history_service.snapshot_after_edit's meta.json sidecar).
+    user_id: Optional[str] = None
+    username: Optional[str] = None
+
     # Frontend-facing model id requested for this turn (see agent.py's
     # CHAT_MODEL_CHOICES); resolved to a real Gemini model id inside the node.
     model: Optional[str] = None

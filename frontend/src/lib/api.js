@@ -154,6 +154,9 @@ export const api = {
   // How many chat edits are currently applied per artifact: { deck, report }.
   getEditCounts: (slug, fileKey, version) =>
     request(`/projects/${enc(slug)}/files/${enc(fileKey)}/versions/${version}/edits`),
+  // This version's sheet/insight/chart/edit tree — powers the version's graph tab.
+  getVersionGraph: (slug, fileKey, version) =>
+    request(`/projects/${enc(slug)}/files/${enc(fileKey)}/versions/${version}/graph`),
   // Discard the latest chat edit for an artifact (deck | report). Returns { count }.
   undoEdit: (slug, fileKey, version, artifact) =>
     request(

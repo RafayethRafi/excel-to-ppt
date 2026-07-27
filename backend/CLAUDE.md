@@ -83,6 +83,10 @@ bytes (checksum dedupe skips the pipeline) — needs a retry endpoint.
   `dataprep_service` / `diff_service` / `deck_assembly_service` (build_deck_html)
   / `html_render_service` (Playwright PNGs) / `pptx_export_service`, plus
   `assets/chart.umd.min.js` (vendored Chart.js v4) + `render.js`.
+- `services/graph_service.py` — `build_project_graph`/`build_version_graph`,
+  the read-only tree behind the frontend's knowledge-graph explorer (project-
+  or version-scoped); derives everything from manifests + artifacts already on
+  disk, no new computation. See the 2026-07-26/27 log entries below.
 - `llm/prompts/deck/{insights,change_summary,design}.yml` — the design prompt is
   the design-critical one.
 - `llm/workflows/deck_workflow/` — `graph.py` (run_pipeline), `state.py`,
@@ -380,3 +384,118 @@ Both were reproducible reliably via a fast scripted Playwright flow (signup
 → immediately load `/`) even though slower, human-paced interaction rarely
 triggers either. Worth remembering when adding new endpoints that mutate a
 user row and are followed by an immediate client-side redirect/refetch.
+
+**2026-07-26 — Knowledge-graph project explorer + insight→chart `cites`
+edges + graph-driven chat.** New `services/graph_service.py`:
+`build_project_graph(slug)` walks the same manifests + artifacts
+`llm/workflows/edit_workflow/context.py` already reads for the chat agent's
+system prompt, but keeps the full hierarchy (`project → file → version →
+sheet → insight`, plus a `chart-group`/`chart` branch and an `edit` node per
+artifact with ≥1 applied chat edit) as nodes instead of flattening it to
+text. New `GET /projects/{slug}/graph` (`api/v1/endpoints/projects.py`)
+returns `{root, cites}` — **not** a bare tree; `cites` is a separate list of
+cross-links collected while walking, kept apart from the tree's own
+parent-child edges to avoid conflating "contains" with "references".
+
+*`cites` edges (insight → the chart it's grounded in).* `Insight` gained an
+optional `source_key` (`llm/workflows/deck_workflow/schemas/insights.py`).
+The insights LLM call didn't previously see chart data at all — `parse_node`
+already builds `state.chart_data` **before** `analyze_node` runs
+(`graph.py`'s `parse_node` then `asyncio.gather(analyze_node, changes_node)`),
+and `dataprep_service.chart_catalog()` already existed for `design_node` to
+consume — so grounding an insight to a chart needed no new pipeline step,
+just threading that same catalog into `insights.py`/`insights.yml`'s prompt
+and letting the model fill `source_key` from real catalog keys. Only *new*
+analyses get grounded — versions analyzed before this field existed (nothing
+to backfill) simply have no `cites` edges.
+
+*Frontend* (`features/projects/GraphView.jsx`): a hand-rolled SVG collapsible
+tidy-tree (no new dependency — `d3-hierarchy` was considered and rejected;
+the tree is already hierarchical, a physics graph-layout would fight that).
+Structural spine (project/file/version) is brand teal, content leaves are
+neutral ink, chat-edit nodes reuse the existing `edit` (mustard) token since
+that color already means "applied edit" everywhere else in the app —
+deliberately no new hue introduced. `cites` render as dashed cross-links
+(only when both endpoints are currently expanded/visible); clicking one
+expands every collapsed ancestor on the path to the cited chart via a
+`parentMap` built once from the untouched tree (independent of collapse
+state) and selects it.
+
+*Graph-driven chat.* `ChatPanel.jsx` gained a `prefill` prop (`{text, key}`
+— `key` must change even for a repeated question, since it's what
+re-triggers the effect) that populates + focuses the input **without
+auto-sending**. `ProjectDetailPage` mounts a second `ChatPanel` next to the
+graph with `target: null` — verified safe: `agent.py`'s `_run_edit_tool`
+already degrades gracefully with no target ("No file is open..."), so a
+targetless chat is genuinely Q&A-only, by construction not by convention.
+Each node type gets a templated "Ask the assistant about this" question
+(`questionFor` in `GraphView.jsx`).
+
+Verified live end-to-end (a throwaway collaborator + a hand-patched
+`source_key` on a real insight in `financial-project`, cleaned up after):
+expand → cites edge → reveal-and-jump → ask-chat prefill → real send, all
+confirmed working, including that this chat is the project's one real
+shared transcript (Postgres, keyed by `project_slug`) — visible from either
+this new panel or the existing per-version one, not a separate conversation.
+
+**2026-07-27 — Per-version graph tab with multi-select→edit, version-diff
+badges, and who/when attribution.**
+
+*Per-version scope.* New `graph_service.build_version_graph(slug, file_key,
+version)` — reuses `_version_node`/`_insight_nodes`/etc. directly, rooted at
+the version itself (no project/file wrapper: the caller is already scoped to
+exactly this version). New `GET .../versions/{version}/graph`
+(`api/v1/endpoints/files.py`). `DeckViewerPage` gained a fourth tab,
+"Knowledge Graph," reusing the `ChatPanel` **already** on that page — so
+unlike the project-wide graph's chat, this one carries a real `{file_key,
+version, artifact}` target and edits actually apply.
+
+*Multi-select → one edit instruction.* `GraphView` gained a `selectable`
+prop (version scope only): eligible node types (`insight`/`sheet`/`chart`/
+`chart-group`/`change` — never the structural spine or an `edit` count leaf)
+get a "+ Add to edit selection" toggle in the detail panel, distinct from the
+existing click-to-expand/select-for-detail interaction (deliberately *not*
+overloading the canvas click with a third meaning). A running tray composes
+the selection into one draft instruction (`instructionForSelection`),
+handed to the same prefill-not-autosend `onAsk` contract as the single-node
+"Ask about this" button.
+
+*Version-diff visualization — reuses `changes.json`, zero new computation.*
+`changes.json`'s `detail` is already keyed by sheet name (from
+`diff_service`); `_changed_sheet_kinds` just slugifies those keys to match
+existing `sheet:`/`chart:` node ids (a chart's `-share` pie variant falls
+back to its base sheet's kind, since it's derived from the same data). A new
+`"change"` node (`"Changed since v{n-1}"`) surfaces the AI narrative + the
+code-authoritative stats verbatim. Frontend: the existing "second line under
+the label" mechanic (previously only used for a non-`completed` version's
+status) now also fires for a changed sheet/chart — neutral ink, no new hue.
+Known gap, unchanged from the original design: a sheet *removed* in v(n) has
+no node in v(n)'s own tree to badge (nothing in this version's own files to
+attach it to); insight-level "is this the same claim as last version" isn't
+attempted — insights are fresh LLM prose each version with no stable id to
+match on.
+
+*Who/when attribution — genuinely new, not surfaced-from-existing-data.*
+Neither version uploads nor chat-applied edits recorded any user identity
+before this. `VersionEntry` gained `uploaded_by_user_id`/
+`uploaded_by_username` (additive on the JSON manifest, no migration);
+`upload_file` now depends on `get_current_user` directly (previously
+resolved only inside the `require_project_role` dependency chain and
+discarded) and threads it into `ingest_upload`. Chat edits: the undo stack
+(`edit_history_service`) is pure file copies with no metadata channel, so
+`snapshot_after_edit` now writes a `meta.json` sidecar (`{user_id, username,
+created_at}`) per snapshot; new `latest_edit_meta()` reads the top one.
+Threaded from `chat_stream` (also now depends on `get_current_user`) through
+`EditState.user_id`/`.username` → `agent.py`'s `_run_edit_tool` →
+`deck_edit_service.apply_deck_edit`/`report_edit_service.apply_report_edit`
+(both gained `user_id`/`username` kwargs) → the sidecar write. No DB
+migration anywhere — both attributions live in the filesystem, consistent
+with the app's filesystem-first design.
+
+Verified live against a disposable throwaway project (real v2 upload was
+needed to exercise `changes_node` for real — not something to do against
+real project data): confirmed `uploaded_by` on the version node, `modified`
+on the changed sheet *and* both its chart variants (base + `-share`), the
+`change` node's narrative/stats, and `last_by`/`last_at` on the edit node
+after a real chat-triggered deck edit. Project, its chat rows, and the test
+user were deleted afterward.

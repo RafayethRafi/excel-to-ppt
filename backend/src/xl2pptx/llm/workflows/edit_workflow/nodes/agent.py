@@ -103,7 +103,10 @@ async def _run_edit_tool(name: str, state: EditState, args: dict) -> tuple[str, 
     writer = get_stream_writer()
     writer({"edit_status": f"Editing the {artifact}…"})
     try:
-        record = await apply_fn(state.project_slug, file_key, version, instruction)
+        record = await apply_fn(
+            state.project_slug, file_key, version, instruction,
+            user_id=state.user_id, username=state.username,
+        )
         writer({"edit_status": f"{artifact.capitalize()} updated."})
         return (f"Successfully updated the {artifact}.", EditRecord(**record))
     except Exception as e:  # noqa: BLE001 — a failed edit must not break the chat

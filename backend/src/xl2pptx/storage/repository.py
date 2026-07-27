@@ -149,12 +149,22 @@ def list_files(project_slug: str) -> list[FileManifest]:
 
 # Ingest ----------------------------------------------------------------------
 
-async def ingest_upload(project_slug: str, filename: str, data: bytes) -> IngestResult:
+async def ingest_upload(
+    project_slug: str,
+    filename: str,
+    data: bytes,
+    *,
+    user_id: str | None = None,
+    username: str | None = None,
+) -> IngestResult:
     """Save an upload as v1 (new file) or v(N+1) (same name slug).
 
     Identical bytes as the latest version → dedupe: no new version, no pipeline
     (is_new_version=False). Known gap: this also means a `failed` version can't
     be reprocessed by re-uploading the same bytes.
+
+    `user_id`/`username` attribute the version to whoever uploaded it (both
+    optional so a caller without an authenticated identity still works).
     """
     get_project(project_slug)  # 404 if the project doesn't exist
 
@@ -194,6 +204,8 @@ async def ingest_upload(project_slug: str, filename: str, data: bytes) -> Ingest
             file_type=file_type,
             checksum=checksum,
             size_bytes=len(data),
+            uploaded_by_user_id=user_id,
+            uploaded_by_username=username,
         )
         manifest.versions.append(entry)
         manifest.latest_version = version

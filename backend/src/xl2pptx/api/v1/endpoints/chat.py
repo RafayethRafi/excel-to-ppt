@@ -31,9 +31,10 @@ from xl2pptx.api.v1.schemas.chat import (
     ChatMessagesResponse,
     ChatStreamRequest,
 )
-from xl2pptx.core.deps import require_project_role
+from xl2pptx.core.deps import get_current_user, require_project_role
 from xl2pptx.core.logging_config import get_logger
 from xl2pptx.db.crud.chat import crud_chat
+from xl2pptx.db.models.user import User
 from xl2pptx.db.session import AsyncSessionLocal
 from xl2pptx.llm.utils.checkpoint_serde import xl2pptx_serde
 from xl2pptx.llm.workflows.edit_workflow.graph import build_graph
@@ -98,6 +99,7 @@ async def chat_stream(
     request: Request,
     body: ChatStreamRequest = Body(...),
     _project: ProjectManifest = Depends(_write),
+    current_user: User = Depends(get_current_user),
 ):
     """Stream one edit-chat turn via SSE."""
     question = body.question
@@ -138,6 +140,8 @@ async def chat_stream(
                     "question": question,
                     "target": target,
                     "model": model,
+                    "user_id": str(current_user.id),
+                    "username": current_user.username,
                     "messages": [HumanMessage(content=question)],
                 }
 

@@ -40,7 +40,13 @@ async def _load_report_html(project_slug: str, file_key: str, version: int) -> s
 
 
 async def apply_report_edit(
-    project_slug: str, file_key: str, version: int, instruction: str
+    project_slug: str,
+    file_key: str,
+    version: int,
+    instruction: str,
+    *,
+    user_id: str | None = None,
+    username: str | None = None,
 ) -> dict:
     """Rewrite the report per `instruction`, re-render the PDF, write the edited copy."""
     report_html = await _load_report_html(project_slug, file_key, version)
@@ -59,7 +65,9 @@ async def apply_report_edit(
     ed.mkdir(parents=True, exist_ok=True)
     (ed / "report.html").write_text(new_html, encoding="utf-8")
     (ed / "report.pdf").write_bytes(pdf_bytes)
-    edit_history_service.snapshot_after_edit(project_slug, file_key, version, "report")
+    edit_history_service.snapshot_after_edit(
+        project_slug, file_key, version, "report", user_id=user_id, username=username
+    )
 
     logger.info("Applied report edit to %s/v%d", file_key, version)
     return {"artifact": "report", "file_key": file_key, "version": version}

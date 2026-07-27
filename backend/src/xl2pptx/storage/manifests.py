@@ -35,6 +35,8 @@ class VersionEntry(BaseModel):
     artifacts: list[str] = Field(default_factory=list)  # snapshot | analysis | changes | deck
     has_changes: bool = False               # True once changes.json exists (v>=2)
     created_at: str = Field(default_factory=utc_now_iso)
+    uploaded_by_user_id: Optional[str] = None    # None for versions predating this field
+    uploaded_by_username: Optional[str] = None   # denormalized for display, no DB join needed
 
 
 class FileManifest(BaseModel):

@@ -1,18 +1,25 @@
-// Renders the project's file/version/insight tree (from `api.getProjectGraph`)
-// as a collapsible node-link diagram: click a node to reveal its children (or,
-// for a leaf, to show its detail in the side panel). Root and files start
-// expanded; everything below a version starts collapsed so the initial view
-// stays a short, scannable list of branches.
+// Renders a project's or a single version's file/version/insight tree as a
+// collapsible node-link diagram: click a node to reveal its children (or, for
+// a leaf, to show its detail in the side panel). Two scopes:
+// - no `fileKey`/`version` → the whole project (`api.getProjectGraph`), root +
+//   files start expanded.
+// - `fileKey`+`version` given → just that version (`api.getVersionGraph`),
+//   rooted at the version itself (no project/file wrapper — the caller is
+//   already scoped to it).
 //
-// Two things ride on top of the tree:
+// Three things ride on top of the tree:
 // - `cites` edges (insight → the chart dataset it's grounded in, when the
 //   insights LLM call set `source_key`) render as dashed cross-links, and the
 //   detail panel can jump to + reveal the cited chart.
 // - an optional `onAsk(question)` callback surfaces an "Ask about this" button
 //   per node, so a click can hand a templated question to a chat panel.
+// - `selectable` (version scope only) lets the user tag several insight/
+//   sheet/chart nodes into a running "edit selection" tray, which composes
+//   them into one draft edit instruction via the same `onAsk` callback.
 import { useMemo, useState } from 'react';
 import { Card } from '../../components/ui/Card.jsx';
 import { Spinner } from '../../components/ui/Spinner.jsx';
+import { useVersionGraph } from '../files/useViewer.js';
 import { useProjectGraph } from './useProjects.js';
 
 const COL_WIDTH = 190;
@@ -34,6 +41,7 @@ const FILL = {
   insight: 'fill-ink-400 dark:fill-ink-300',
   'chart-group': 'fill-ink-500 dark:fill-ink-400',
   chart: 'fill-ink-400 dark:fill-ink-300',
+  change: 'fill-ink-500 dark:fill-ink-400',
   edit: 'fill-edit-500 dark:fill-edit-100',
 };
 
@@ -45,6 +53,11 @@ const DIAMOND_TYPES = new Set(['sheet', 'chart-group']);
 // Node types it doesn't make sense to "ask about" — a raw edit-count leaf has
 // nothing conversational to say.
 const NOT_ASKABLE = new Set(['edit']);
+
+// Node types that can go into the multi-select edit tray — the structural
+// spine (project/file/version) and edit-count leaves aren't content, so
+// there's nothing meaningful to hand the agent as "incorporate this".
+const SELECTABLE_TYPES = new Set(['insight', 'sheet', 'chart', 'chart-group', 'change']);
 
 function collectExpandableIds(node, out) {
   if (node.children?.length) {
@@ -128,6 +141,8 @@ function questionFor(node) {
       return `What does the "${node.label}" chart show, and why does it matter?`;
     case 'chart-group':
       return `Summarize what the chart datasets in this version show overall.`;
+    case 'change':
+      return `Tell me more about what changed in this version — ${meta.narrative ?? ''}`.trim();
     case 'version':
       return meta.has_changes
         ? `What changed in ${node.label} compared to the previous version?`
@@ -141,6 +156,28 @@ function questionFor(node) {
   }
 }
 
+// Composes a draft edit instruction out of several selected nodes — the
+// tray's "Edit deck with N selected" button hands this to `onAsk` as a
+// prefill, same as a single-node "Ask about this".
+function instructionForSelection(items) {
+  const lines = items.map((item) => {
+    if (item.type === 'insight') {
+      return `- Insight: "${item.label}"${item.detail ? ` — ${item.detail}` : ''}`;
+    }
+    if (item.type === 'sheet') {
+      return `- Sheet: "${item.label}"${item.summary ? ` — ${item.summary}` : ''}`;
+    }
+    if (item.type === 'change') {
+      return `- Change summary: ${item.narrative ?? item.label}`;
+    }
+    return `- Chart: ${item.label}`;
+  });
+  return (
+    `Update the deck to incorporate the following:\n${lines.join('\n')}\n\n` +
+    `Work these in as you see fit — e.g. a new slide, or updating an existing one.`
+  );
+}
+
 function Row({ label, value, valueClassName = '' }) {
   return (
     <div className="flex justify-between gap-3">
@@ -150,17 +187,25 @@ function Row({ label, value, valueClassName = '' }) {
   );
 }
 
-function DetailPanel({ node, citesFrom, citesTo, onReveal, onAsk }) {
+function DetailPanel({ node, citesFrom, citesTo, onReveal, onAsk, selectable, isSelected, onToggleSelect }) {
   if (!node) {
     return <p className="text-sm text-ink-500">Click a node to see its details here.</p>;
   }
   const meta = node.meta ?? {};
   const askable = onAsk && !NOT_ASKABLE.has(node.type);
+  const canSelect = selectable && SELECTABLE_TYPES.has(node.type);
   return (
     <div className="space-y-3">
-      <span className="inline-flex items-center rounded-[3px] border border-ink-300 dark:border-ink-600 bg-ink-50 dark:bg-ink-800 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-ink-600 dark:text-ink-300">
-        {node.type}
-      </span>
+      <div className="flex items-center gap-1.5">
+        <span className="inline-flex items-center rounded-[3px] border border-ink-300 dark:border-ink-600 bg-ink-50 dark:bg-ink-800 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-ink-600 dark:text-ink-300">
+          {node.type}
+        </span>
+        {meta.change_kind && (
+          <span className="inline-flex items-center rounded-full bg-ink-100 px-2 py-0.5 text-[10px] font-medium text-ink-600 dark:bg-ink-700 dark:text-ink-300">
+            {meta.change_kind}
+          </span>
+        )}
+      </div>
       <h3 className="break-words text-sm font-semibold">{node.label}</h3>
 
       {node.type === 'version' && (
@@ -178,6 +223,7 @@ function DetailPanel({ node, citesFrom, citesTo, onReveal, onAsk }) {
           />
           {meta.has_changes && <Row label="Changes" value="vs. previous version" />}
           {meta.created_at && <Row label="Uploaded" value={new Date(meta.created_at).toLocaleString()} />}
+          {meta.uploaded_by && <Row label="Uploaded by" value={meta.uploaded_by} />}
           {meta.error && <Row label="Error" value={meta.error} valueClassName="text-danger" />}
         </dl>
       )}
@@ -214,39 +260,77 @@ function DetailPanel({ node, citesFrom, citesTo, onReveal, onAsk }) {
       {node.type === 'chart-group' && (
         <p className="text-xs text-ink-500">{node.children?.length ?? 0} chart datasets.</p>
       )}
+      {node.type === 'change' && (
+        <div className="space-y-2">
+          {meta.narrative && <p className="text-xs text-ink-600 dark:text-ink-300">{meta.narrative}</p>}
+          <dl className="space-y-1 text-xs">
+            {!!meta.rows_added && <Row label="Rows added" value={meta.rows_added} />}
+            {!!meta.rows_removed && <Row label="Rows removed" value={meta.rows_removed} />}
+            {!!meta.rows_modified && <Row label="Rows modified" value={meta.rows_modified} />}
+            {!!meta.cells_changed && <Row label="Cells changed" value={meta.cells_changed} />}
+            {!!meta.columns_added?.length && <Row label="Columns added" value={meta.columns_added.join(', ')} />}
+            {!!meta.columns_removed?.length && (
+              <Row label="Columns removed" value={meta.columns_removed.join(', ')} />
+            )}
+          </dl>
+        </div>
+      )}
       {node.type === 'edit' && (
         <dl className="text-xs">
           <Row label="Applied edits" value={meta.count} />
+          {meta.last_by && <Row label="Last by" value={meta.last_by} />}
+          {meta.last_at && <Row label="Last at" value={new Date(meta.last_at).toLocaleString()} />}
         </dl>
       )}
 
-      {askable && (
-        <button
-          type="button"
-          onClick={() => onAsk(questionFor(node))}
-          className="mt-1 inline-flex items-center gap-1 rounded-full border border-brand-500 px-2.5 py-1 text-xs font-medium text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-700/20"
-        >
-          Ask the assistant about this
-        </button>
-      )}
+      <div className="flex flex-wrap gap-2">
+        {askable && (
+          <button
+            type="button"
+            onClick={() => onAsk(questionFor(node))}
+            className="mt-1 inline-flex items-center gap-1 rounded-full border border-brand-500 px-2.5 py-1 text-xs font-medium text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-700/20"
+          >
+            Ask the assistant about this
+          </button>
+        )}
+        {canSelect && (
+          <button
+            type="button"
+            onClick={() => onToggleSelect(node)}
+            className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium ${
+              isSelected
+                ? 'border-brand-500 bg-brand-500 text-white'
+                : 'border-ink-300 text-ink-600 hover:border-brand-500 hover:text-brand-600 dark:border-ink-600 dark:text-ink-300'
+            }`}
+          >
+            {isSelected ? '✓ Added to edit selection' : '+ Add to edit selection'}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
 
-export default function GraphView({ slug, onAsk }) {
-  const { data, isLoading, error } = useProjectGraph(slug);
+export default function GraphView({ slug, fileKey, version, onAsk, selectable = false }) {
+  const isVersionScope = !!fileKey && version != null;
+  // Rules-of-hooks: both are always called; only the one matching the scope
+  // actually fetches (`enabled` gates the other off).
+  const projectQuery = useProjectGraph(slug, { enabled: !isVersionScope });
+  const versionQuery = useVersionGraph(slug, fileKey, version, { enabled: isVersionScope });
+  const { data, isLoading, error } = isVersionScope ? versionQuery : projectQuery;
   const tree = data?.root ?? null;
   const citesEdges = data?.cites ?? [];
 
   const [collapsed, setCollapsed] = useState(null); // null = not yet touched, use the seeded default
   const [selectedId, setSelectedId] = useState(null);
+  const [selection, setSelection] = useState(new Map()); // id -> {id, type, label, detail, summary}
 
   const collapsedSet = useMemo(() => {
     if (collapsed) return collapsed;
     if (!tree) return new Set();
     const all = new Set();
     collectExpandableIds(tree, all);
-    all.delete(tree.id); // the project root always starts expanded
+    all.delete(tree.id); // the root (project or version) always starts expanded
     return all;
   }, [tree, collapsed]);
 
@@ -292,7 +376,31 @@ export default function GraphView({ slug, onAsk }) {
     setSelectedId(id);
   }
 
-  return (
+  function toggleSelect(node) {
+    setSelection((prev) => {
+      const next = new Map(prev);
+      if (next.has(node.id)) {
+        next.delete(node.id);
+      } else {
+        next.set(node.id, {
+          id: node.id,
+          type: node.type,
+          label: node.label,
+          detail: node.meta?.detail,
+          summary: node.meta?.summary,
+          narrative: node.meta?.narrative,
+        });
+      }
+      return next;
+    });
+  }
+
+  function editWithSelection() {
+    if (!selection.size) return;
+    onAsk?.(instructionForSelection(Array.from(selection.values())));
+  }
+
+  const graphAndDetail = (
     <div className="flex flex-col gap-4 md:flex-row">
       <Card className="flex-1 overflow-auto" style={{ maxHeight: 520 }}>
         <svg width={width} height={height} className="block min-w-full">
@@ -330,6 +438,15 @@ export default function GraphView({ slug, onAsk }) {
           {Array.from(nodesById.values()).map((node) => {
             const isDiamond = DIAMOND_TYPES.has(node.type);
             const notCompleted = node.type === 'version' && node.meta?.status !== 'completed';
+            // A second, small line under the label: version status when not
+            // completed, else a diff badge ("new"/"modified"/"removed") for a
+            // sheet/chart that changed since the previous version — neutral ink,
+            // deliberately not a new hue (see FILL's categorical-by-role comment).
+            const secondLine = notCompleted
+              ? { text: node.meta.status, className: node.meta.status === 'failed' ? 'fill-danger' : 'fill-warning' }
+              : node.meta?.change_kind
+                ? { text: node.meta.change_kind, className: 'fill-ink-500 dark:fill-ink-400' }
+                : null;
             return (
               <g
                 key={node.id}
@@ -348,6 +465,15 @@ export default function GraphView({ slug, onAsk }) {
                 )}
                 {node.id === selectedId && (
                   <circle r={R + 4} className="fill-none stroke-brand-500 dark:stroke-brand-300" strokeWidth={2} />
+                )}
+                {selection.has(node.id) && (
+                  <circle
+                    cx={R * 0.8}
+                    cy={-R * 0.8}
+                    r={3.5}
+                    className="fill-brand-500 dark:fill-brand-300 stroke-white dark:stroke-ink-800"
+                    strokeWidth={1}
+                  />
                 )}
                 {isDiamond ? (
                   <rect
@@ -370,15 +496,9 @@ export default function GraphView({ slug, onAsk }) {
                 <text x={R + 8} y={4} className="select-none fill-ink-800 text-[12px] font-medium dark:fill-ink-100">
                   {truncate(node.label)}
                 </text>
-                {notCompleted && (
-                  <text
-                    x={R + 8}
-                    y={17}
-                    className={`select-none text-[10px] ${
-                      node.meta.status === 'failed' ? 'fill-danger' : 'fill-warning'
-                    }`}
-                  >
-                    {node.meta.status}
+                {secondLine && (
+                  <text x={R + 8} y={17} className={`select-none text-[10px] ${secondLine.className}`}>
+                    {secondLine.text}
                   </text>
                 )}
               </g>
@@ -387,8 +507,60 @@ export default function GraphView({ slug, onAsk }) {
         </svg>
       </Card>
       <Card className="w-full shrink-0 p-4 md:w-72">
-        <DetailPanel node={selected} citesFrom={citesFrom} citesTo={citesTo} onReveal={reveal} onAsk={onAsk} />
+        <DetailPanel
+          node={selected}
+          citesFrom={citesFrom}
+          citesTo={citesTo}
+          onReveal={reveal}
+          onAsk={onAsk}
+          selectable={selectable}
+          isSelected={!!selected && selection.has(selected.id)}
+          onToggleSelect={toggleSelect}
+        />
       </Card>
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      {graphAndDetail}
+      {selectable && (
+        <Card className="p-3">
+          {selection.size ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-ink-600 dark:text-ink-300">Selected:</span>
+              {Array.from(selection.values()).map((item) => (
+                <span
+                  key={item.id}
+                  className="inline-flex items-center gap-1 rounded-full border border-ink-200 bg-ink-50 px-2 py-0.5 text-xs dark:border-ink-700 dark:bg-ink-800"
+                >
+                  {truncate(item.label, 20)}
+                  <button
+                    type="button"
+                    onClick={() => toggleSelect(item)}
+                    aria-label={`Remove ${item.label}`}
+                    className="text-ink-400 hover:text-danger"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              <button
+                type="button"
+                onClick={editWithSelection}
+                className="ml-auto shrink-0 rounded-full bg-brand-500 px-3 py-1 text-xs font-medium text-white hover:bg-brand-600"
+              >
+                Edit deck with {selection.size} selected →
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-ink-500">
+              Click a node, then "Add to edit selection" in its detail panel — select a few and compose one edit
+              instruction from all of them.
+            </p>
+          )}
+        </Card>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api.js';
@@ -8,22 +8,35 @@ import SlideCarousel from './viewers/SlideCarousel.jsx';
 import SheetGrid from './viewers/SheetGrid.jsx';
 import ReportViewer from './viewers/ReportViewer.jsx';
 import ChatPanel from './ChatPanel.jsx';
+import GraphView from '../projects/GraphView.jsx';
 import { useProject } from '../projects/useProjects.js';
 
 const TABS = [
   { id: 'deck', label: 'Deck' },
   { id: 'sheet', label: 'Spreadsheet' },
   { id: 'report', label: 'Report' },
+  { id: 'graph', label: 'Knowledge Graph' },
 ];
+
+// Tabs that aren't a real editable artifact themselves (no discard/download
+// action, and chat edits sourced from them target the deck by default).
+const NON_ARTIFACT_TABS = new Set(['sheet', 'graph']);
 
 export default function DeckViewerPage() {
   const { slug, fileKey, version } = useParams();
   const v = Number(version);
   const [tab, setTab] = useState('deck');
   const [bust, setBust] = useState(0);
+  const [prefill, setPrefill] = useState(null);
+  const askCounter = useRef(0);
   const qc = useQueryClient();
   const { data: project } = useProject(slug);
   const readOnly = project?.viewer_role === 'read';
+
+  function handleAsk(question) {
+    askCounter.current += 1;
+    setPrefill({ text: question, key: askCounter.current });
+  }
 
   const download = {
     deck: { href: api.pptxUrl(slug, fileKey, v), label: 'Download .pptx' },
@@ -32,15 +45,16 @@ export default function DeckViewerPage() {
   }[tab];
 
   // The assistant edits the app-created file the user is looking at. The
-  // spreadsheet is read-only, so target it as the deck (chat still answers).
-  const chatTarget = { file_key: fileKey, version: v, artifact: tab === 'sheet' ? 'deck' : tab };
+  // spreadsheet and the graph tab aren't editable artifacts themselves, so
+  // both target the deck (chat still answers/edits from either).
+  const chatTarget = { file_key: fileKey, version: v, artifact: NON_ARTIFACT_TABS.has(tab) ? 'deck' : tab };
 
   // How many chat edits are currently applied, per artifact ({ deck, report }).
   const { data: editCounts } = useQuery({
     queryKey: ['edits', slug, fileKey, v],
     queryFn: () => api.getEditCounts(slug, fileKey, v),
   });
-  const editCount = tab === 'sheet' ? 0 : editCounts?.[tab] ?? 0;
+  const editCount = NON_ARTIFACT_TABS.has(tab) ? 0 : editCounts?.[tab] ?? 0;
 
   function bustPreview() {
     setBust((b) => b + 1);
@@ -56,13 +70,13 @@ export default function DeckViewerPage() {
   }
 
   async function discardLatest() {
-    if (tab === 'sheet' || !editCount) return;
+    if (NON_ARTIFACT_TABS.has(tab) || !editCount) return;
     await api.undoEdit(slug, fileKey, v, tab).catch(() => {});
     bustPreview();
   }
 
   async function discardAll() {
-    if (tab === 'sheet' || !editCount) return;
+    if (NON_ARTIFACT_TABS.has(tab) || !editCount) return;
     await api.resetEdits(slug, fileKey, v, tab).catch(() => {});
     bustPreview();
   }
@@ -76,7 +90,7 @@ export default function DeckViewerPage() {
           </h1>
         </div>
         <div className="flex items-center gap-3">
-          {tab !== 'sheet' && !readOnly && (
+          {!NON_ARTIFACT_TABS.has(tab) && !readOnly && (
             <>
               <button
                 onClick={discardLatest}
@@ -104,9 +118,11 @@ export default function DeckViewerPage() {
               </span>
             </>
           )}
-          <a href={download.href}>
-            <Button>{download.label}</Button>
-          </a>
+          {download && (
+            <a href={download.href}>
+              <Button>{download.label}</Button>
+            </a>
+          )}
         </div>
       </div>
 
@@ -132,6 +148,15 @@ export default function DeckViewerPage() {
             {tab === 'deck' && <SlideCarousel slug={slug} fileKey={fileKey} version={v} bust={bust} />}
             {tab === 'sheet' && <SheetGrid slug={slug} fileKey={fileKey} version={v} />}
             {tab === 'report' && <ReportViewer slug={slug} fileKey={fileKey} version={v} bust={bust} />}
+            {tab === 'graph' && (
+              <GraphView
+                slug={slug}
+                fileKey={fileKey}
+                version={v}
+                selectable={!readOnly}
+                onAsk={handleAsk}
+              />
+            )}
           </div>
         </div>
 
@@ -141,6 +166,7 @@ export default function DeckViewerPage() {
             target={chatTarget}
             onPreviewUpdated={onPreviewUpdated}
             readOnly={readOnly}
+            prefill={prefill}
           />
         </div>
       </div>

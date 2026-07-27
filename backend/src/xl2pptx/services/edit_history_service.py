@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Optional
 
 from xl2pptx.storage import paths
+from xl2pptx.storage.manifests import read_json, utc_now_iso, write_data
 
 # The files (and sub-dirs) that make up each artifact's edited working copy.
 _ARTIFACT_FILES = {
@@ -80,16 +82,50 @@ def _clear_artifact(ed: Path, artifact: str) -> None:
             shutil.rmtree(d)
 
 
-def snapshot_after_edit(project_slug: str, file_key: str, version: int, artifact: str) -> int:
-    """Push the just-written edited artifact onto the stack. Returns the new count."""
+def snapshot_after_edit(
+    project_slug: str,
+    file_key: str,
+    version: int,
+    artifact: str,
+    *,
+    user_id: str | None = None,
+    username: str | None = None,
+) -> int:
+    """Push the just-written edited artifact onto the stack. Returns the new count.
+
+    `user_id`/`username` (whoever's chat turn triggered this edit) are recorded
+    in a `meta.json` sidecar alongside the snapshot — the undo stack is otherwise
+    pure file copies, so this is the only place "who made this change" lives.
+    """
     if not is_artifact(artifact):
         return 0
     ed = paths.edited_dir(project_slug, file_key, version)
     hist = _history_dir(project_slug, file_key, version, artifact)
     indices = _snapshot_indices(hist)
     nxt = (indices[-1] + 1) if indices else 1
-    _copy_artifact(ed, hist / str(nxt), artifact)
+    snapshot_dir = hist / str(nxt)
+    _copy_artifact(ed, snapshot_dir, artifact)
+    write_data(snapshot_dir / "meta.json", {
+        "user_id": user_id, "username": username, "created_at": utc_now_iso(),
+    })
     return nxt
+
+
+def latest_edit_meta(project_slug: str, file_key: str, version: int, artifact: str) -> Optional[dict]:
+    """Who/when for the most recent applied edit on this artifact, or None."""
+    if not is_artifact(artifact):
+        return None
+    hist = _history_dir(project_slug, file_key, version, artifact)
+    indices = _snapshot_indices(hist)
+    if not indices:
+        return None
+    meta_path = hist / str(indices[-1]) / "meta.json"
+    if not meta_path.exists():
+        return None
+    try:
+        return read_json(meta_path)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def undo_last(project_slug: str, file_key: str, version: int, artifact: str) -> int:

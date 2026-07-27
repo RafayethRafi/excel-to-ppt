@@ -10,9 +10,10 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from xl2pptx.api.v1.schemas.project import UploadResponse
 from xl2pptx.core.constants.file_types import MIME_TYPES, PPTX_MIME
-from xl2pptx.core.deps import require_project_role
+from xl2pptx.core.deps import get_current_user, require_project_role
 from xl2pptx.core.exceptions import NotFoundError
-from xl2pptx.services import edit_history_service, preview_service, report_service
+from xl2pptx.db.models.user import User
+from xl2pptx.services import edit_history_service, graph_service, preview_service, report_service
 from xl2pptx.storage import paths, repository
 from xl2pptx.storage.manifests import FileManifest, ProjectManifest, read_json
 from xl2pptx.llm.workflows.deck_workflow import graph
@@ -38,10 +39,14 @@ async def upload_file(
     background: BackgroundTasks,
     file: UploadFile = File(...),
     _project: ProjectManifest = Depends(_write),
+    current_user: User = Depends(get_current_user),
 ):
     """Ingest an upload as v1 (new file) or v(N+1) (same name) and kick off the pipeline."""
     data = await file.read()
-    result = await repository.ingest_upload(slug, file.filename or "upload", data)
+    result = await repository.ingest_upload(
+        slug, file.filename or "upload", data,
+        user_id=str(current_user.id), username=current_user.username,
+    )
     if result.is_new_version:
         background.add_task(
             graph.run_pipeline, slug, result.file.file_key, result.version.version
@@ -194,6 +199,14 @@ async def get_report_pdf(
         filename=f"{file_key}-v{version}-report.pdf",
         content_disposition_type="attachment" if download else "inline",
     )
+
+
+@router.get("/{slug}/files/{file_key}/versions/{version}/graph")
+async def get_version_graph(
+    slug: str, file_key: str, version: int, _project: ProjectManifest = Depends(_read)
+):
+    """This version's sheet/insight/chart/edit tree — powers the per-version graph tab."""
+    return graph_service.build_version_graph(slug, file_key, version)
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/edits")

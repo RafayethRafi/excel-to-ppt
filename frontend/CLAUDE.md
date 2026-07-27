@@ -63,6 +63,30 @@ deck iframe): left = tabbed viewers, right = the project chat panel.
   (all support `{download}`/cache-bust), `getChatMessages`, `clearChat`,
   `streamChat`, `resetEdits`.
 
+## Knowledge-graph explorer (2026-07-26/27)
+
+`features/projects/GraphView.jsx` — a hand-rolled SVG collapsible tidy-tree
+(no graph library added; the data is already hierarchical) over
+`graph_service`'s tree (see backend/CLAUDE.md). Two scopes via props:
+- no `fileKey`/`version` → whole project (`useProjectGraph`), mounted on
+  `ProjectDetailPage`'s "Knowledge Graph" toggle, alongside a second
+  `ChatPanel` (`target: null` — Q&A only, no file open to edit).
+- `fileKey`+`version` given → one version (`useVersionGraph`,
+  `useViewer.js`), mounted as `DeckViewerPage`'s fourth tab, reusing the
+  page's *existing* `ChatPanel` (real `{file_key, version, artifact}` target
+  → edits from here actually apply). `selectable` prop turns on a
+  multi-select "edit tray": tag insight/sheet/chart/change nodes via a
+  detail-panel toggle (deliberately not overloading the canvas click), then
+  compose one draft instruction from all of them.
+- `ChatPanel` gained a `prefill` prop (`{text, key}`) — populates + focuses
+  the input without auto-sending; both the single-node "Ask about this" and
+  the multi-select tray's "Edit with N selected" use it the same way.
+- Node color is categorical-by-role, not invented per-feature: brand teal for
+  the structural spine (project/file/version), neutral ink for content
+  leaves and diff badges ("new"/"modified"/"removed" on a changed
+  sheet/chart), the existing mustard `edit` token reused for chat-edit nodes
+  since that's already its meaning elsewhere in the app.
+
 ## Backend contract (see backend/CLAUDE.md)
 
 `POST /projects` · `GET /projects` · `GET /projects/{slug}` ·

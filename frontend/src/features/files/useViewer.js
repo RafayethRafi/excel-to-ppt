@@ -20,3 +20,12 @@ export function useSheet(slug, fileKey, version) {
     staleTime: 5 * 60_000,
   });
 }
+
+// This version's sheet/insight/chart/edit tree, for the version's graph tab.
+export function useVersionGraph(slug, fileKey, version, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: ['version-graph', slug, fileKey, version],
+    queryFn: () => api.getVersionGraph(slug, fileKey, version),
+    enabled: !!slug && !!fileKey && !!version && enabled,
+  });
+}
