@@ -90,12 +90,15 @@ def snapshot_after_edit(
     *,
     user_id: str | None = None,
     username: str | None = None,
+    source: str = "chat",
 ) -> int:
     """Push the just-written edited artifact onto the stack. Returns the new count.
 
     `user_id`/`username` (whoever's chat turn triggered this edit) are recorded
     in a `meta.json` sidecar alongside the snapshot — the undo stack is otherwise
     pure file copies, so this is the only place "who made this change" lives.
+    `source` distinguishes a chat-driven rewrite from a direct-manipulation style
+    edit (`direct_edit_service`); defaults to "chat" for the existing call sites.
     """
     if not is_artifact(artifact):
         return 0
@@ -107,6 +110,7 @@ def snapshot_after_edit(
     _copy_artifact(ed, snapshot_dir, artifact)
     write_data(snapshot_dir / "meta.json", {
         "user_id": user_id, "username": username, "created_at": utc_now_iso(),
+        "source": source,
     })
     return nxt
 

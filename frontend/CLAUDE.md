@@ -87,6 +87,89 @@ deck iframe): left = tabbed viewers, right = the project chat panel.
   sheet/chart), the existing mustard `edit` token reused for chat-edit nodes
   since that's already its meaning elsewhere in the app.
 
+## Direct-manipulation design mode (2026-07-27)
+
+`DeckViewerPage`'s deck tab gained an "Edit design" toggle (gated `!readOnly`)
+next to the tab bar — a second, faster editing mode alongside chat. It swaps
+the default `SlideCarousel` PNG view for `viewers/DeckDesignEditor.jsx`, a
+live `<iframe src={api.deckUrl(..., {interactive: true})}>` the user can
+click into (the backend injects a click-to-select script/style at serve time
+only — see backend/CLAUDE.md). Frontend and backend are different origins in
+dev, so all interaction crosses `postMessage`, not direct DOM access:
+`deck-edit:selected`/`deck-edit:cleared` from the iframe position a floating
+`DirectEditInspector.jsx` (font-size/weight, color/background, text-align,
+width/height); every control change posts a `deck-edit:preview` message back
+into the iframe for instant, network-free visual feedback, and only the
+inspector's explicit **Apply** button calls `useApplyDirectStyleEdit`
+(`useViewer.js`, a plain `useMutation` wrapping the new
+`api.applyDirectStyleEdit`). On success the caller invokes the page's
+existing `bustPreview()` — the same cache-bust + `['slides']`/`['sheet']`/
+`['edits']` invalidation a chat edit's `preview_updated` SSE frame already
+triggers, so both editing paths converge on one invalidation contract instead
+of a second one. `DirectEditInspector` follows `ChatPanel.jsx`'s
+`ModelPicker` for its anchored-popover/outside-click/Escape mechanics — the
+one existing floating-popover precedent in this codebase — since no generic
+Modal/Popover primitive exists in `components/ui/`.
+
+*Pagination fix, same day.* The assembled deck has no on-screen pagination of
+its own (every `<section class="slide">` just stacks in normal document
+flow — `page-break-after` is print-only CSS), so the first version of this
+editor showed an oversized, uncropped corner of slide 1 inside its 16:9 box
+with slides 2+ unreachable except via scrollbars inside the iframe. Fixed by
+having `direct_edit.js` report `{slideCount, slideWidth, slideHeight}` on
+load and support a `deck-edit:show-slide {slideIndex}` message that hides
+every slide but the requested one; `DeckDesignEditor` now tracks its own
+`slideIndex` (Prev/Next + a numbered strip, mirroring `SlideCarousel`) and
+fits the iframe to the panel via a `ResizeObserver`-driven CSS
+`transform: scale()` on the iframe element itself (its internal viewport
+stays at the deck's real px size, so click coordinates reported from inside
+it are untouched — only the *visual* box is scaled, which is why bbox values
+from the iframe are multiplied by that same scale factor before positioning
+the inspector). This navigation is plain client-side JS/CSS — no LLM call
+involved, same as the rest of direct-manipulation editing.
+
+*Stale-inspector fix, same day.* `DirectEditInspector` derives its initial
+font-size/color/align state from `currentStyle` via lazy `useState(() => ...)`
+initializers, which only run once — since React reuses the same component
+instance across different selections (same position in the tree), clicking a
+new element left the inspector showing the *previous* element's values (and
+its pending-edits ref could leak into the new one too). Fixed by keying it
+per selection (`key={slideIndex:elementPath}` in `DeckDesignEditor`), forcing
+a fresh instance — and fresh state — on every click.
+
+*Border-clamping + cache-busting fix, same day, found via a deep regression
+pass (real backend/frontend live, not the earlier hand-built fixture — see
+backend/CLAUDE.md for the real path-computation bug this same pass found).*
+Two more real bugs, both user-reported:
+1. **Inspector clipped near a slide's edge.** It only ever positioned itself
+   `bbox.y + bbox.height + 8` (below) and `max(8, bbox.x)` (right of the
+   click), with no bounds checking against the container — clicking near the
+   bottom/right routinely ran the ~260px-tall panel off the visible area.
+   Fixed with a measure-then-place pass in `DirectEditInspector` (`useLayoutEffect`
+   reading the panel's own `offsetWidth`/`offsetHeight` once rendered, then
+   flipping above the element when there isn't room below, and clamping both
+   axes against a new `containerSize` prop) — runs before paint, so there's no
+   visible jump from the naive estimate to the corrected position. Also fixed
+   a latent related bug: the bbox from a click was pre-multiplied by `scale`
+   once, at message-receipt time, so a window resize while something was
+   selected would leave the inspector positioned against a stale scale
+   factor; `DeckDesignEditor` now stores the iframe's raw bbox and
+   re-multiplies by the *current* `scale` at render time instead.
+2. **Applied edits looked like they "didn't take."** The iframe's `src`
+   never actually changed string across a `key={bust}` remount — fixed by
+   cache-busting it (`&t=${bust}`), matching `SlideCarousel`/`ReportViewer`'s
+   existing convention for the same reason.
+
+Verified live end-to-end (real project, real Playwright browser automation,
+not a hand-built fixture): clicking an element near a slide's bottom-right
+corner now opens the inspector fully inside the panel (confirmed all four
+edges via bounding-box math, and confirmed it flipped above the element);
+applying a color change to that same element now returns `200` (previously
+409'd — see backend/CLAUDE.md for why) and is visibly the new color after
+the remount; re-verified the previously-working case (a title that happened
+to be a slide's first child) and cross-slide editing after paginating still
+work.
+
 ## Backend contract (see backend/CLAUDE.md)
 
 `POST /projects` · `GET /projects` · `GET /projects/{slug}` ·

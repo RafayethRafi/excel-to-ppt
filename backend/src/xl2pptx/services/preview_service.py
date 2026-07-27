@@ -33,7 +33,7 @@ def edited_deck_exists(project_slug: str, file_key: str, version: int) -> bool:
     return (paths.edited_dir(project_slug, file_key, version) / "deck.html").exists()
 
 
-def _deck_html_path(project_slug: str, file_key: str, version: int) -> Path:
+def deck_html_path(project_slug: str, file_key: str, version: int) -> Path:
     """The current deck source: the chat-edited copy if it exists, else the original."""
     if edited_deck_exists(project_slug, file_key, version):
         return paths.edited_dir(project_slug, file_key, version) / "deck.html"
@@ -81,7 +81,7 @@ async def ensure_slides(project_slug: str, file_key: str, version: int) -> list[
     if existing:
         return existing
 
-    html_path = _deck_html_path(project_slug, file_key, version)
+    html_path = deck_html_path(project_slug, file_key, version)
     if not html_path.exists():
         raise NotFoundError("Deck", f"{file_key}/v{version}")
 

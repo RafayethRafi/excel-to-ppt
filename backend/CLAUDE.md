@@ -499,3 +499,137 @@ on the changed sheet *and* both its chart variants (base + `-share`), the
 `change` node's narrative/stats, and `last_by`/`last_at` on the edit node
 after a real chat-triggered deck edit. Project, its chat rows, and the test
 user were deleted afterward.
+
+**2026-07-27 — Direct-manipulation deck editing (click an element, restyle it,
+no chat prompt).** A second, faster editing mode alongside chat: click a slide
+element in a live design-mode view, adjust font-size/weight/color/background/
+text-align/width/height in an inline inspector, no LLM call. Deliberately does
+**not** touch `llm/prompts/deck/design.yml` or `deck_edit.yml` — generated
+slide markup still guarantees only `.slide` and `.chart[data-key]` as stable
+selectors, so an element is addressed by a **structural path** (`{tag,
+nth_of_type}` per level from the slide root down), computed client-side and
+re-resolved server-side against the same stored `deck_body.html`.
+
+*Serving a clickable deck.* `GET .../versions/{v}/deck` gained an
+`interactive` query param and — bug fix — now resolves through
+`preview_service.deck_html_path` (renamed from `_deck_html_path`) instead of
+the plain pipeline-original path, so it finally honors the "edited copy wins"
+rule every other deck consumer already followed.
+`interactive=1` reads that same file and calls
+`direct_edit_service.make_interactive_html()`, which injects
+`services/assets/direct_edit.js` + a small hover/selection `<style>` block
+just before `</body>` **at serve time only** — `deck_assembly_service.build_deck_html`
+(what Playwright screenshots into the pptx) is never touched, so the editor
+UI can never leak into an export.
+
+*The injected script* (new asset, sibling to `render.js`) does click
+delegation inside the iframe, computes the structural path, and talks to the
+parent purely over `postMessage` (frontend and backend are different origins
+in dev, so the parent page cannot reach into the iframe's DOM directly even
+though the session cookie itself flows fine). It must treat `render.js`'s
+`fitSlide()` wrapper (`div.slide-fit`, unconditionally inserted around every
+slide's content) and its injected chart `<canvas>` as transparent when
+resolving a click and computing the path — neither exists in the stored
+`deck_body.html`, so both would desync the path from what the backend can see.
+
+*New `services/direct_edit_service.py`.* No new HTML-parsing dependency (none
+existed — no lxml/BeautifulSoup/selectolax in `pyproject.toml`); the resolver
+is a stdlib `html.parser.HTMLParser` walk that builds a minimal tag-only tree
+with each start tag's exact source-offset span (`get_starttag_text()` +
+`getpos()`), so an edit is a precise string splice — every other byte of the
+~240KB assembled document, including every `.chart[data-key]` placeholder, is
+untouched. A style patch is validated against a strict per-property
+allowlist (`PROPERTY_VALIDATORS` — property **names** only ever come from
+this fixed dict, values must fully match a grammar: hex-only colors, enum
+alignments/weights, bounded px/pt/% sizes) before being merged into the
+target's `style="..."` attribute, preserving any pre-existing declarations.
+An unresolvable slide index or path segment raises `ElementNotFoundError`
+(`core/exceptions.py`, 409) — the frontend must treat that as "please
+reselect," never silently apply to the wrong node. `apply_direct_style_edit`
+reuses `deck_edit_service.load_editable_body`/`load_chart_data` (unprivated
+for this) and then runs the exact same render→pptx→snapshot tail
+`apply_deck_edit` runs after its LLM step — no new render/export/history
+logic, just a code-only (no Gemini call) source for the new body, so it's
+strictly cheaper than a chat edit.
+
+*Shares the chat-edit undo stack, not a new one.* `edit_history_service.snapshot_after_edit`
+gained a `source: "chat"|"direct"` field on the `meta.json` sidecar (default
+`"chat"` — both existing call sites are unchanged); a direct edit passes
+`source="direct"`. `GET .../edits`, `POST .../undo`, `POST .../reset` all work
+on a direct edit exactly as they already did on a chat edit, with zero
+special-casing.
+
+*Frontend* (`features/files/viewers/DeckDesignEditor.jsx` +
+`DirectEditInspector.jsx`, new): `DeckViewerPage`'s deck tab gained an "Edit
+design" toggle (gated `!readOnly`, same pattern as `GraphView`'s
+`selectable`) that swaps the default `SlideCarousel` PNG view for a live
+`?interactive=1` iframe. Live preview while dragging a slider/color picker is
+pure `postMessage` into the iframe — zero network calls; only the inspector's
+explicit **Apply** button calls the new `POST .../deck/style` endpoint
+(`useApplyDirectStyleEdit`, `useViewer.js`, plain `useMutation` — no
+onSuccess invalidation of its own; the caller invokes the page's existing
+`bustPreview()` on success, the same one a chat edit's `preview_updated` SSE
+frame already triggers, so both editing paths converge on one invalidation
+contract). The inspector follows `ChatPanel.jsx`'s `ModelPicker` for its
+anchored-popover/outside-click/Escape mechanics — the one existing
+floating-popover precedent in this codebase.
+
+Verified live end-to-end against a disposable throwaway project/user (CSV
+upload → real pipeline run → `?interactive=1` confirmed byte-identical to
+`?interactive=0` except for the injected payload before `</body>` →
+real element path computed off the actual generated `deck_body.html` →
+`POST .../deck/style` applied (`font-size`/`color` on a real `<h1>`,
+confirmed other pre-existing inline style declarations preserved) → edit
+count incremented, `meta.json` recorded `source: "direct"`, edited
+slides/pptx regenerated → `undo` reverted cleanly to the pipeline original →
+a stale slide index correctly 409'd and a disallowed property correctly
+422'd. Project, its chat rows, and the test user were deleted afterward.
+
+**2026-07-27 — Real bug found via full-pipeline regression (path miscount
+across `render.js`'s wrapper).** The manual verification above hand-built a
+simple 3-level fixture and never actually loaded `render.js`, so it never
+exercised `fitSlide()` — which explains why this shipped without being
+caught. Driving the ACTUAL generated deck live (Playwright, real browser,
+`assets/direct_edit.js`'s `nthOfType()`) surfaced a real 409 on a completely
+ordinary click: `fitSlide()` (`assets/render.js`) makes its `div.slide-fit`
+wrapper `.slide`'s **one and only** direct child, so every real top-level
+element sits one DOM level deeper in the live browser than in the stored
+`deck_body.html`. `nthOfType()` skipped the wrapper as a *candidate match*
+but never descended into it to keep counting its actual children — and since
+the wrapper has no siblings of its own (it's the sole child), the count
+loop had nothing left to walk past. Any element that wasn't literally the
+*first* top-level child of its slide got the wrong `nth_of_type` for that
+segment, and the resolved path 409'd server-side. `resolvePath()` (used for
+the live-preview channel) already had a correct one-level "jump into the
+wrapper's first child" special case — `nthOfType()` needed the same fix and
+didn't have it. Fixed by applying that same jump before starting the sibling
+walk. Re-verified live: the previously-failing element (a `<span>` several
+levels deep, NOT the first child of its slide) now 200s and the style change
+is visibly present after the remount; the previously-passing case (a title
+`<h1>` that happened to be the first child, so the bug never affected it)
+still works; editing after paginating to a different slide still works.
+
+Two more real, user-reported bugs fixed same session:
+- **Applied edits appeared not to "take."** The design-mode iframe's `src`
+  never changed string across a `key={bust}` remount (unlike
+  `SlideCarousel`/`ReportViewer`, which both already append `?t=` for exactly
+  this reason) — a brand-new iframe element still issues a plain GET, which
+  the browser's HTTP cache can serve stale for an unchanged URL. Fixed by
+  cache-busting the interactive deck URL the same way.
+- **Floating inspector clipped near a slide's edges.** It only ever
+  positioned itself below-and-right of the click with no bounds checking.
+  Frontend-only fix, see frontend/CLAUDE.md.
+
+New regression test, `tests/test_direct_edit_regression.py` — the path-vs-wrapper
+bug above was only ever caught by hand (a synthetic 3-level fixture used
+during initial development never loaded `render.js`, so it never exercised
+`fitSlide()` at all). This test assembles a real deck via
+`deck_assembly_service.build_deck_html` + `direct_edit_service.make_interactive_html`
+(the exact functions the real endpoint calls, not a hand-simplified stand-in),
+loads it in a real headless Chromium, clicks a deliberately NOT-first-child
+nested element, captures the path `direct_edit.js` actually computes, and
+feeds it into the real `_resolve_element` — proving client and server agree,
+not just that either side looks right in isolation. Verified this test would
+have caught the incident: temporarily reverted the `nthOfType` fix, confirmed
+the test fails with the same `ElementNotFoundError` the live 409 was, then
+restored the fix and confirmed it passes again.

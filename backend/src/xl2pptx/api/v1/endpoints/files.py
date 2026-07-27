@@ -6,14 +6,21 @@ manifest for per-version status; fetch analysis/changes JSON and the deck.
 """
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
+from xl2pptx.api.v1.schemas.direct_edit import DirectStyleEditRequest
 from xl2pptx.api.v1.schemas.project import UploadResponse
 from xl2pptx.core.constants.file_types import MIME_TYPES, PPTX_MIME
 from xl2pptx.core.deps import get_current_user, require_project_role
 from xl2pptx.core.exceptions import NotFoundError
 from xl2pptx.db.models.user import User
-from xl2pptx.services import edit_history_service, graph_service, preview_service, report_service
+from xl2pptx.services import (
+    direct_edit_service,
+    edit_history_service,
+    graph_service,
+    preview_service,
+    report_service,
+)
 from xl2pptx.storage import paths, repository
 from xl2pptx.storage.manifests import FileManifest, ProjectManifest, read_json
 from xl2pptx.llm.workflows.deck_workflow import graph
@@ -97,11 +104,28 @@ async def get_snapshot(
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/deck")
 async def get_deck_html(
-    slug: str, file_key: str, version: int, _project: ProjectManifest = Depends(_read)
+    slug: str,
+    file_key: str,
+    version: int,
+    interactive: bool = False,
+    _project: ProjectManifest = Depends(_read),
 ):
-    """The AI-designed deck as self-contained HTML — embed this in an <iframe>."""
-    path = _artifact_or_404(slug, file_key, version, "deck.html")
-    return FileResponse(path, media_type="text/html")
+    """The AI-designed deck as self-contained HTML — embed this in an <iframe>.
+
+    Prefers the chat/direct-edited copy when one exists (same rule every other
+    "current deck" consumer already follows — see `preview_service.deck_html_path`).
+    `interactive=1` injects the click-to-select design-mode script/style just
+    before `</body>` at serve time only; the artifact Playwright screenshots
+    into the pptx is never touched.
+    """
+    repository.get_file(slug, file_key)  # 404 if the file doesn't exist
+    path = preview_service.deck_html_path(slug, file_key, version)
+    if not path.exists():
+        raise NotFoundError("Artifact", f"{file_key}/v{version}/deck.html")
+    if not interactive:
+        return FileResponse(path, media_type="text/html")
+    html = direct_edit_service.make_interactive_html(path.read_text(encoding="utf-8"))
+    return HTMLResponse(html)
 
 
 @router.get("/{slug}/files/{file_key}/versions/{version}/deck.pptx")
@@ -216,6 +240,31 @@ async def get_edit_counts(
     """How many chat edits are currently applied per artifact, e.g. {deck, report}."""
     _version_or_404(slug, file_key, version)
     return edit_history_service.edit_counts(slug, file_key, version)
+
+
+@router.post("/{slug}/files/{file_key}/versions/{version}/deck/style")
+async def apply_direct_style_edit(
+    slug: str,
+    file_key: str,
+    version: int,
+    payload: DirectStyleEditRequest,
+    _project: ProjectManifest = Depends(_write),
+    current_user: User = Depends(get_current_user),
+):
+    """Restyle one clicked slide element directly (no chat prompt) — same undo
+    stack as a chat edit (`edit_history_service`), just a code-only source for
+    the new markup instead of an LLM rewrite."""
+    _version_or_404(slug, file_key, version)
+    return await direct_edit_service.apply_direct_style_edit(
+        slug,
+        file_key,
+        version,
+        payload.slide_index,
+        [seg.model_dump() for seg in payload.element_path],
+        payload.style,
+        user_id=str(current_user.id),
+        username=current_user.username,
+    )
 
 
 @router.post("/{slug}/files/{file_key}/versions/{version}/undo")

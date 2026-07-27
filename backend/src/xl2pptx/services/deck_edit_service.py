@@ -45,7 +45,7 @@ def _extract_body(document: str) -> str:
     return document
 
 
-def _load_editable_body(project_slug: str, file_key: str, version: int) -> str:
+def load_editable_body(project_slug: str, file_key: str, version: int) -> str:
     """The current slide markup: edited copy → original deck_body.html → extract
     from the assembled deck.html."""
     ed = paths.edited_dir(project_slug, file_key, version)
@@ -60,7 +60,7 @@ def _load_editable_body(project_slug: str, file_key: str, version: int) -> str:
     raise FileNotFoundError(f"No deck to edit for {file_key}/v{version}")
 
 
-def _load_chart_data(project_slug: str, file_key: str, version: int) -> dict:
+def load_chart_data(project_slug: str, file_key: str, version: int) -> dict:
     """chart_data.json if present, else recomputed from the source (owned by code)."""
     path = paths.artifact_path(project_slug, file_key, version, "chart_data.json")
     if path.exists():
@@ -95,8 +95,8 @@ async def apply_deck_edit(
     Returns an edit record {artifact, file_key, version}. Raises on an invalid
     rewrite (no slides) — the caller keeps the previous copy and reports it.
     """
-    body = _load_editable_body(project_slug, file_key, version)
-    chart_data = _load_chart_data(project_slug, file_key, version)
+    body = load_editable_body(project_slug, file_key, version)
+    chart_data = load_chart_data(project_slug, file_key, version)
 
     new_body = await _rewrite_body(body, instruction)
     if "slide" not in new_body.lower() or len(new_body) < 40:

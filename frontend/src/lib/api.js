@@ -173,9 +173,19 @@ export const api = {
   getSlides: (slug, fileKey, version) =>
     request(`/projects/${enc(slug)}/files/${enc(fileKey)}/versions/${version}/slides`),
 
+  // Restyle one clicked slide element directly (design mode) — no chat prompt,
+  // no LLM call, same undo stack as a chat edit.
+  applyDirectStyleEdit: (slug, fileKey, version, { slideIndex, elementPath, style }) =>
+    request(
+      `/projects/${enc(slug)}/files/${enc(fileKey)}/versions/${version}/deck/style`,
+      { method: 'POST', body: { slide_index: slideIndex, element_path: elementPath, style } },
+    ),
+
   // Absolute URLs for the browser to load directly (iframe / img / download anchor).
-  deckUrl: (slug, fileKey, version) =>
-    `${config.apiBaseUrl}/projects/${enc(slug)}/files/${enc(fileKey)}/versions/${version}/deck`,
+  // `interactive: true` requests the click-to-select design-mode script injected
+  // into the deck HTML (used by the design-mode iframe, not the default PNG view).
+  deckUrl: (slug, fileKey, version, { interactive = false } = {}) =>
+    `${config.apiBaseUrl}/projects/${enc(slug)}/files/${enc(fileKey)}/versions/${version}/deck${interactive ? '?interactive=1' : ''}`,
   pptxUrl: (slug, fileKey, version) =>
     `${config.apiBaseUrl}/projects/${enc(slug)}/files/${enc(fileKey)}/versions/${version}/deck.pptx`,
   slideUrl: (slug, fileKey, version, index) =>

@@ -5,6 +5,7 @@ import { api } from '../../lib/api.js';
 import { Button } from '../../components/ui/Button.jsx';
 import { CellTag } from '../../components/ui/CellTag.jsx';
 import SlideCarousel from './viewers/SlideCarousel.jsx';
+import DeckDesignEditor from './viewers/DeckDesignEditor.jsx';
 import SheetGrid from './viewers/SheetGrid.jsx';
 import ReportViewer from './viewers/ReportViewer.jsx';
 import ChatPanel from './ChatPanel.jsx';
@@ -26,6 +27,7 @@ export default function DeckViewerPage() {
   const { slug, fileKey, version } = useParams();
   const v = Number(version);
   const [tab, setTab] = useState('deck');
+  const [designMode, setDesignMode] = useState(false);
   const [bust, setBust] = useState(0);
   const [prefill, setPrefill] = useState(null);
   const askCounter = useRef(0);
@@ -144,8 +146,25 @@ export default function DeckViewerPage() {
             ))}
           </div>
 
+          {tab === 'deck' && !readOnly && (
+            <div className="flex justify-end">
+              <button
+                onClick={() => setDesignMode((d) => !d)}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                  designMode
+                    ? 'border-brand-500 bg-brand-500 text-white'
+                    : 'border-ink-200 text-ink-600 hover:border-brand-500 hover:text-brand-600 dark:border-ink-700 dark:text-ink-300'
+                }`}
+              >
+                {designMode ? 'Exit design mode' : 'Edit design'}
+              </button>
+            </div>
+          )}
+
           <div>
-            {tab === 'deck' && <SlideCarousel slug={slug} fileKey={fileKey} version={v} bust={bust} />}
+            {tab === 'deck' && (designMode
+              ? <DeckDesignEditor slug={slug} fileKey={fileKey} version={v} bust={bust} bustPreview={bustPreview} />
+              : <SlideCarousel slug={slug} fileKey={fileKey} version={v} bust={bust} />)}
             {tab === 'sheet' && <SheetGrid slug={slug} fileKey={fileKey} version={v} />}
             {tab === 'report' && <ReportViewer slug={slug} fileKey={fileKey} version={v} bust={bust} />}
             {tab === 'graph' && (

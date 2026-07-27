@@ -40,6 +40,17 @@ class ValidationError(AppException):
         super().__init__(message, status.HTTP_422_UNPROCESSABLE_ENTITY, details)
 
 
+class ElementNotFoundError(AppException):
+    """A direct-edit element path no longer resolves against the current deck body."""
+
+    def __init__(self, detail: str = "That element can no longer be found in the current deck."):
+        super().__init__(
+            f"{detail} Please click the element again.",
+            status.HTTP_409_CONFLICT,
+            {"code": "element_not_found"},
+        )
+
+
 class AuthenticationError(AppException):
     def __init__(self, message: str = "Authentication failed"):
         super().__init__(message, status.HTTP_401_UNAUTHORIZED)
