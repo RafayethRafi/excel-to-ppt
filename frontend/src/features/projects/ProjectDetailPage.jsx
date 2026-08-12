@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { FileSpreadsheet, List, Network, ArrowRight } from 'lucide-react';
 import { Card } from '../../components/ui/Card.jsx';
 import { Spinner } from '../../components/ui/Spinner.jsx';
 import { CellTag } from '../../components/ui/CellTag.jsx';
@@ -28,60 +29,73 @@ export default function ProjectDetailPage() {
   }
 
   return (
-    <div className={`mx-auto space-y-6 ${view === 'graph' ? 'max-w-7xl' : 'max-w-4xl'}`}>
-      <div>
+    <div className={`mx-auto space-y-8 pb-12 ${view === 'graph' ? 'max-w-7xl' : 'max-w-4xl'}`}>
+      <div className="space-y-2 border-b border-ink-200 pb-5 dark:border-ink-800">
         {project.isLoading ? (
           <Spinner />
         ) : (
           <>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight">{project.data?.name ?? slug}</h1>
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-2xl font-bold tracking-tight text-ink-900 dark:text-ink-50">
+                {project.data?.name ?? slug}
+              </h1>
               <RoleBadge role={viewerRole} />
             </div>
             {project.data?.description && (
-              <p className="text-sm text-ink-500">{project.data.description}</p>
+              <p className="text-sm text-ink-600 dark:text-ink-300">{project.data.description}</p>
             )}
           </>
         )}
       </div>
 
-      <section>
-        <h2 className="mb-2 text-sm font-semibold text-ink-600 dark:text-ink-300">
-          Upload a spreadsheet
-        </h2>
+      <Card className="space-y-3 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink-900 dark:text-ink-50">
+            <FileSpreadsheet className="h-4 w-4 text-brand-500" />
+            <span>Upload a spreadsheet</span>
+          </h2>
+          {canWrite && (
+            <span className="text-xs text-ink-500">
+              Re-uploading a file with the same name creates the next version.
+            </span>
+          )}
+        </div>
         {canWrite ? (
           <>
-            <p className="mb-2 text-xs text-ink-500">
-              Re-uploading a file with the same name creates the next version.
-            </p>
             <FileUpload busy={upload.isPending} onUpload={(file) => upload.mutate(file)} />
-            {upload.isError && <p className="mt-2 text-sm text-danger">{upload.error.message}</p>}
+            {upload.isError && <p className="text-sm text-danger">{upload.error.message}</p>}
           </>
         ) : (
-          <p className="text-sm text-ink-500">
+          <div className="rounded-lg bg-ink-100 p-4 text-center text-xs text-ink-500 dark:bg-ink-900">
             You have read-only access to this project — ask the owner for write access to upload.
-          </p>
+          </div>
         )}
-      </section>
+      </Card>
 
       <CollaboratorsPanel slug={slug} isOwner={viewerRole === 'owner'} />
 
-      <section>
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-ink-600 dark:text-ink-300">Files</h2>
-          <div className="flex rounded-md border border-ink-200 p-0.5 text-xs dark:border-ink-700">
-            {['list', 'graph'].map((v) => (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-ink-500">
+            Files ({files?.length ?? 0})
+          </h2>
+          <div className="inline-flex shrink-0 rounded-lg border border-ink-200 bg-ink-100 p-1 text-xs font-medium dark:border-ink-700 dark:bg-ink-800">
+            {[
+              { id: 'list', label: 'List', Icon: List },
+              { id: 'graph', label: 'Knowledge graph', Icon: Network },
+            ].map(({ id, label, Icon }) => (
               <button
-                key={v}
+                key={id}
                 type="button"
-                onClick={() => setView(v)}
-                className={`rounded px-2.5 py-1 capitalize transition-colors ${
-                  view === v
-                    ? 'bg-brand-500 text-white'
-                    : 'text-ink-500 hover:text-ink-700 dark:hover:text-ink-200'
+                onClick={() => setView(id)}
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1 transition-all ${
+                  view === id
+                    ? 'bg-brand-500 font-semibold text-white shadow-sm'
+                    : 'text-ink-600 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100'
                 }`}
               >
-                {v === 'graph' ? 'Knowledge graph' : v}
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
               </button>
             ))}
           </div>
@@ -95,29 +109,45 @@ export default function ProjectDetailPage() {
             </div>
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="grid gap-3">
             {isLoading && <Spinner />}
             {error && <p className="text-sm text-danger">{error.message}</p>}
-            {files?.length === 0 && <p className="text-sm text-ink-500">No files yet.</p>}
+            {files?.length === 0 && (
+              <div className="rounded-xl border border-dashed border-ink-300 bg-white p-8 text-center text-sm text-ink-500 dark:border-ink-700 dark:bg-ink-800">
+                No files yet. Upload a spreadsheet above to begin.
+              </div>
+            )}
             {files?.map((f) => (
-              <Card key={f.file_key} className="flex items-center justify-between p-4">
-                <div className="min-w-0">
-                  <Link
-                    to={`/projects/${slug}/files/${f.file_key}`}
-                    className="font-medium hover:underline"
-                  >
-                    {f.display_name}
-                  </Link>
-                  <div className="mt-1 flex items-center gap-2 text-xs text-ink-500">
-                    <span>{f.file_type?.toUpperCase()}</span>
-                    <CellTag>{f.latest_version}</CellTag>
+              <Link
+                key={f.file_key}
+                to={`/projects/${slug}/files/${f.file_key}`}
+                className="group flex items-center justify-between gap-4 rounded-xl border border-ink-200 bg-white p-4 shadow-card transition-all hover:border-brand-300 dark:border-ink-700 dark:bg-ink-800 dark:hover:border-ink-600"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 font-mono text-[11px] font-bold uppercase text-brand-600 dark:bg-brand-900/50 dark:text-brand-300">
+                    {f.file_type}
+                  </span>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-ink-900 group-hover:text-brand-600 group-hover:underline dark:text-ink-50 dark:group-hover:text-brand-400">
+                        {f.display_name}
+                      </span>
+                      <CellTag>{f.latest_version}</CellTag>
+                    </div>
+                    <p className="truncate font-mono text-xs text-ink-500">
+                      {f.file_key} · {f.latest_version} version(s)
+                    </p>
                   </div>
                 </div>
-              </Card>
+                <div className="flex shrink-0 items-center gap-1 text-xs font-semibold text-brand-600 transition-transform group-hover:translate-x-1 dark:text-brand-400">
+                  <span className="hidden sm:inline">View versions</span>
+                  <ArrowRight className="h-4 w-4" />
+                </div>
+              </Link>
             ))}
           </div>
         )}
-      </section>
+      </div>
     </div>
   );
 }

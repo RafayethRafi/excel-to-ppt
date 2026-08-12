@@ -1,4 +1,5 @@
 import { Link, useParams } from 'react-router-dom';
+import { ChevronRight } from 'lucide-react';
 import { useProject } from '../../features/projects/useProjects.js';
 import { useFile } from '../../features/files/useFiles.js';
 import { CellTag } from '../ui/CellTag.jsx';
@@ -26,22 +27,24 @@ export default function Breadcrumbs() {
   }
 
   return (
-    <nav aria-label="Breadcrumb" className="min-w-0 flex items-center gap-1.5 text-sm">
+    <nav aria-label="Breadcrumb" className="min-w-0 flex items-center gap-1.5 text-xs font-medium text-ink-500">
       {crumbs.map((crumb, i) => {
         const isLast = i === crumbs.length - 1;
         return (
           <span key={i} className="flex items-center gap-1.5 min-w-0">
-            {i > 0 && <span className="text-ink-300 dark:text-ink-600">/</span>}
+            {i > 0 && (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-300 dark:text-ink-600" />
+            )}
             {crumb.isVersion ? (
               <CellTag>{version}</CellTag>
             ) : isLast || !crumb.to ? (
-              <span className="truncate font-medium text-ink-800 dark:text-ink-100">
+              <span className="max-w-[200px] truncate font-semibold text-ink-900 dark:text-ink-50">
                 {crumb.label}
               </span>
             ) : (
               <Link
                 to={crumb.to}
-                className="truncate text-ink-500 hover:text-ink-800 dark:hover:text-ink-200 hover:underline"
+                className="max-w-[160px] truncate transition-colors hover:text-brand-600 hover:underline dark:hover:text-brand-400"
               >
                 {crumb.label}
               </Link>

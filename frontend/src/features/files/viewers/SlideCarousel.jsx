@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { api } from '../../../lib/api.js';
 import { Spinner } from '../../../components/ui/Spinner.jsx';
 import { useSlides } from '../useViewer.js';
@@ -52,55 +53,65 @@ export default function SlideCarousel({ slug, fileKey, version, bust = 0 }) {
   if (!count) return <p className="text-sm text-ink-500">No slides to display.</p>;
 
   return (
-    <div className="space-y-3">
-      <div className="relative overflow-hidden rounded-xl border border-ink-200 dark:border-ink-700 shadow-card bg-white">
-        <img
-          src={`${api.slideUrl(slug, fileKey, version, current)}${q}`}
-          alt={`Slide ${current}`}
-          className="aspect-video w-full object-contain"
-        />
+    <div className="space-y-4">
+      <div className="text-xs font-mono text-ink-500">
+        SLIDE {current} OF {count}
+      </div>
+
+      {/* Dark stage frame around the slide PNG. */}
+      <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-ink-800 bg-ink-900 p-4 shadow-2xl sm:p-8">
+        <div className="pointer-events-none absolute inset-0 bg-ledger-lines opacity-10" />
+
+        <div className="relative z-10 w-full overflow-hidden rounded-lg bg-white shadow-2xl">
+          <img
+            src={`${api.slideUrl(slug, fileKey, version, current)}${q}`}
+            alt={`Slide ${current}`}
+            className="aspect-video w-full object-contain"
+          />
+        </div>
+
         {count > 1 && (
-          <>
+          <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-4 rounded-full border border-white/10 bg-black/50 px-4 py-1.5 shadow-xl backdrop-blur-md">
             <button
               onClick={() => setCurrent((c) => Math.max(1, c - 1))}
               disabled={current === 1}
               aria-label="Previous slide"
-              className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 px-3 py-2 text-white disabled:opacity-30"
+              className="text-white transition-colors hover:text-edit-500 disabled:opacity-30 disabled:hover:text-white"
             >
-              ‹
+              <ChevronLeft className="h-5 w-5" />
             </button>
+            <span className="font-mono text-xs tracking-widest text-white">
+              {String(current).padStart(2, '0')} / {String(count).padStart(2, '0')}
+            </span>
             <button
               onClick={() => setCurrent((c) => Math.min(count, c + 1))}
               disabled={current === count}
               aria-label="Next slide"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 px-3 py-2 text-white disabled:opacity-30"
+              className="text-white transition-colors hover:text-edit-500 disabled:opacity-30 disabled:hover:text-white"
             >
-              ›
+              <ChevronRight className="h-5 w-5" />
             </button>
-            <span className="absolute bottom-2 right-3 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">
-              {current} / {count}
-            </span>
-          </>
+          </div>
         )}
       </div>
 
       {count > 1 && (
-        <div ref={stripRef} className="flex gap-2 overflow-x-auto pb-1">
+        <div ref={stripRef} className="flex items-center gap-3 overflow-x-auto pb-2 custom-scrollbar">
           {Array.from({ length: count }, (_, i) => i + 1).map((n) => (
             <button
               key={n}
               ref={n === current ? activeThumbRef : null}
               onClick={() => setCurrent(n)}
-              className={`shrink-0 overflow-hidden rounded-md border-2 transition ${
+              className={`shrink-0 overflow-hidden rounded-lg border-2 transition-all ${
                 n === current
-                  ? 'border-brand-500'
-                  : 'border-transparent opacity-70 hover:opacity-100'
+                  ? 'border-brand-500 ring-2 ring-brand-500/20'
+                  : 'border-ink-200 opacity-70 hover:opacity-100 dark:border-ink-700'
               }`}
             >
               <img
                 src={`${api.slideUrl(slug, fileKey, version, n)}${q}`}
                 alt={`Slide ${n} thumbnail`}
-                className="h-14 w-24 object-cover"
+                className="h-16 w-28 object-cover"
                 loading="lazy"
               />
             </button>

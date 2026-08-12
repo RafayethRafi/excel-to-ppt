@@ -17,6 +17,7 @@
 //   sheet/chart nodes into a running "edit selection" tray, which composes
 //   them into one draft edit instruction via the same `onAsk` callback.
 import { useMemo, useState } from 'react';
+import { Sparkles, Plus, Check, ArrowRight } from 'lucide-react';
 import { Card } from '../../components/ui/Card.jsx';
 import { Spinner } from '../../components/ui/Spinner.jsx';
 import { useVersionGraph } from '../files/useViewer.js';
@@ -290,6 +291,7 @@ function DetailPanel({ node, citesFrom, citesTo, onReveal, onAsk, selectable, is
             onClick={() => onAsk(questionFor(node))}
             className="mt-1 inline-flex items-center gap-1 rounded-full border border-brand-500 px-2.5 py-1 text-xs font-medium text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-700/20"
           >
+            <Sparkles className="h-3 w-3" />
             Ask the assistant about this
           </button>
         )}
@@ -303,7 +305,8 @@ function DetailPanel({ node, citesFrom, citesTo, onReveal, onAsk, selectable, is
                 : 'border-ink-300 text-ink-600 hover:border-brand-500 hover:text-brand-600 dark:border-ink-600 dark:text-ink-300'
             }`}
           >
-            {isSelected ? '✓ Added to edit selection' : '+ Add to edit selection'}
+            {isSelected ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+            {isSelected ? 'Added to edit selection' : 'Add to edit selection'}
           </button>
         )}
       </div>
@@ -548,9 +551,10 @@ export default function GraphView({ slug, fileKey, version, onAsk, selectable = 
               <button
                 type="button"
                 onClick={editWithSelection}
-                className="ml-auto shrink-0 rounded-full bg-brand-500 px-3 py-1 text-xs font-medium text-white hover:bg-brand-600"
+                className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1 text-xs font-medium text-white hover:bg-brand-600"
               >
-                Edit deck with {selection.size} selected →
+                Edit deck with {selection.size} selected
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
           ) : (

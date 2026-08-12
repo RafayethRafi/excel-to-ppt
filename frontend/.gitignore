@@ -25,3 +25,6 @@ dist-ssr
 .env
 .env.local
 .env.*.local
+
+# Playwright demo raw recordings (keep only public/demo.mp4)
+scripts/demo-recording/

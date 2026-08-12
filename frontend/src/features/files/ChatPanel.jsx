@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import { Send, Square, ChevronDown, Sparkles, CornerDownLeft } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { Spinner } from '../../components/ui/Spinner.jsx';
@@ -121,14 +122,19 @@ export default function ChatPanel({ slug, target, onPreviewUpdated, readOnly = f
   const userInitial = user?.username?.[0]?.toUpperCase();
 
   return (
-    <div className="flex h-[80vh] flex-col rounded-xl border border-ink-200 dark:border-ink-700 bg-white dark:bg-ink-800 shadow-card">
-      <div className="border-b border-ink-200 dark:border-ink-700 px-4 py-2.5">
-        <h3 className="text-sm font-semibold">Assistant</h3>
-        {target && (
-          <p className="flex items-center gap-1 text-[11px] text-ink-500">
-            editing: {target.artifact} · <CellTag>{target.version}</CellTag>
-          </p>
-        )}
+    <div className="flex h-[80vh] flex-col overflow-hidden rounded-xl border border-ink-200 dark:border-ink-700 bg-white dark:bg-ink-800 shadow-card">
+      <div className="flex items-center gap-2 border-b border-ink-200 px-4 py-3 dark:border-ink-700">
+        <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-brand-500" />
+        <div className="min-w-0">
+          <h3 className="text-sm font-bold uppercase tracking-wide text-brand-500 dark:text-brand-400">
+            Assistant
+          </h3>
+          {target && (
+            <p className="flex items-center gap-1 font-mono text-[10px] text-ink-500">
+              editing: {target.artifact} · <CellTag>{target.version}</CellTag>
+            </p>
+          )}
+        </div>
       </div>
 
       <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
@@ -169,7 +175,7 @@ export default function ChatPanel({ slug, target, onPreviewUpdated, readOnly = f
               <ModelPicker value={model} onChange={setModel} disabled={streaming} />
               {userInitial && <Avatar initial={userInitial} size={18} className="opacity-60" />}
             </div>
-            <div className="flex items-end gap-2 rounded-2xl border border-ink-200 dark:border-ink-700 bg-ink-50 dark:bg-ink-900 px-3 py-2 focus-within:border-brand-500">
+            <div className="space-y-2 rounded-2xl border border-ink-200 bg-ink-50 px-3 py-2.5 shadow-sm transition-all focus-within:border-brand-500 dark:border-ink-700 dark:bg-ink-900">
               <textarea
                 ref={textareaRef}
                 value={input}
@@ -182,26 +188,30 @@ export default function ChatPanel({ slug, target, onPreviewUpdated, readOnly = f
                 }}
                 rows={1}
                 placeholder="Ask for a change…"
-                className="max-h-40 flex-1 resize-none bg-transparent text-sm outline-none"
+                className="max-h-40 w-full resize-none bg-transparent text-sm outline-none placeholder:text-ink-400"
               />
-              <button
-                onClick={streaming ? stop : send}
-                disabled={!streaming && !input.trim()}
-                aria-label={streaming ? 'Stop' : 'Send'}
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40 ${
-                  streaming
-                    ? 'bg-ink-200 text-ink-700 hover:bg-ink-300 dark:bg-ink-700 dark:text-ink-100'
-                    : 'bg-brand-500 text-white hover:bg-brand-600'
-                }`}
-              >
-                {streaming ? (
-                  <span className="h-2.5 w-2.5 rounded-[2px] bg-current" />
-                ) : (
-                  <svg width="15" height="15" viewBox="0 0 20 20" fill="none">
-                    <path d="M10 16V4M10 4L4 10M10 4L16 10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                )}
-              </button>
+              <div className="flex items-center justify-between border-t border-ink-100 pt-1.5 dark:border-ink-700/50">
+                <span className="flex items-center gap-1 font-mono text-[10px] text-ink-400">
+                  <CornerDownLeft className="h-3 w-3" />
+                  <span>Enter to send · Shift+Enter for newline</span>
+                </span>
+                <button
+                  onClick={streaming ? stop : send}
+                  disabled={!streaming && !input.trim()}
+                  aria-label={streaming ? 'Stop' : 'Send'}
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-transform disabled:cursor-not-allowed disabled:opacity-40 ${
+                    streaming
+                      ? 'bg-danger text-white'
+                      : 'bg-brand-500 text-white hover:scale-105 hover:bg-brand-600 active:scale-95'
+                  }`}
+                >
+                  {streaming ? (
+                    <Square className="h-3 w-3 fill-current" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
             </div>
           </>
         )}
@@ -244,9 +254,12 @@ function AssistantMessage({ content, edits, modelLabel, statuses, thinking, stre
         )}
 
         {!!statuses?.length && (
-          <ul className="space-y-0.5 text-[11px] text-ink-500">
+          <ul className="space-y-0.5">
             {statuses.map((s, i) => (
-              <li key={i}>· {s}</li>
+              <li key={i} className="flex items-center gap-1 font-mono text-[11px] text-edit-600 dark:text-edit-500">
+                <Sparkles className="h-3 w-3 shrink-0 text-edit-500" />
+                <span>{s}</span>
+              </li>
             ))}
           </ul>
         )}
@@ -299,9 +312,7 @@ function ModelPicker({ value, onChange, disabled }) {
         className="flex items-center gap-1 rounded-full border border-ink-200 dark:border-ink-700 px-2.5 py-1 text-xs font-medium text-ink-600 dark:text-ink-300 hover:border-brand-500 hover:text-brand-600 disabled:opacity-50"
       >
         {current.label}
-        <svg width="10" height="10" viewBox="0 0 20 20" fill="none" className={`transition ${open ? 'rotate-180' : ''}`}>
-          <path d="M5 8l5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <ChevronDown className={`h-3 w-3 text-ink-400 transition ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open && (

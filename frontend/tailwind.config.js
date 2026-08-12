@@ -15,6 +15,8 @@ export default {
           500: '#1F5F5B',
           600: '#194B48',
           700: '#123634',
+          800: '#0E2A28',
+          900: '#091E1C',
         },
         // Warm paper-to-ink neutrals — replaces the stock slate scale.
         ink: {
@@ -35,6 +37,8 @@ export default {
           100: '#F5E4B8',
           500: '#C99A2E',
           600: '#A67D22',
+          700: '#7A5C1A',
+          900: '#3E2F0D',
         },
         positive: '#3F7D53',
         danger: '#B3432B',
@@ -44,8 +48,20 @@ export default {
         sans: ['Inter', 'system-ui', 'sans-serif'],
         mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
+      borderWidth: {
+        3: '3px',
+      },
       boxShadow: {
         card: '0 1px 2px rgba(26,24,21,0.04)',
+      },
+      keyframes: {
+        pulseGlow: {
+          '0%, 100%': { opacity: '0.4' },
+          '50%': { opacity: '0.9' },
+        },
+      },
+      animation: {
+        'pulse-glow': 'pulseGlow 2s infinite ease-in-out',
       },
       backgroundImage: {
         // A faint ledger-rule texture — used sparingly (sidebar only).

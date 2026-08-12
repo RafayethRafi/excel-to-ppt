@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Bold, AlignLeft, AlignCenter, AlignRight, AlignJustify, X, Check } from 'lucide-react';
 import { Card } from '../../../components/ui/Card.jsx';
 import { Spinner } from '../../../components/ui/Spinner.jsx';
 
@@ -9,10 +10,10 @@ const FALLBACK_HEIGHT = 260;
 
 const FONT_SIZES = [12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72];
 const ALIGNMENTS = [
-  { value: 'left', label: '≡', title: 'Align left' },
-  { value: 'center', label: '≣', title: 'Align center' },
-  { value: 'right', label: '≡', title: 'Align right' },
-  { value: 'justify', label: '☰', title: 'Justify' },
+  { value: 'left', Icon: AlignLeft, title: 'Align left' },
+  { value: 'center', Icon: AlignCenter, title: 'Align center' },
+  { value: 'right', Icon: AlignRight, title: 'Align right' },
+  { value: 'justify', Icon: AlignJustify, title: 'Justify' },
 ];
 
 function rgbToHex(value) {
@@ -87,7 +88,21 @@ export default function DirectEditInspector({ bbox, containerSize, currentStyle,
 
   return (
     <div ref={ref} className="absolute z-10" style={{ top: pos.top, left: pos.left }}>
-    <Card className="w-64 space-y-3 p-3 text-sm">
+    <Card className="w-64 space-y-3 border-2 border-brand-500 p-3.5 text-sm shadow-2xl">
+      <div className="flex items-center justify-between border-b border-ink-200 pb-2 dark:border-ink-700">
+        <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-900 dark:text-ink-50">
+          Inspect &amp; Restyle
+        </span>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded p-0.5 text-ink-400 hover:text-ink-700 dark:hover:text-ink-200"
+          title="Close"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
       <div className="flex items-center justify-between gap-2">
         <select
           value={fontSize}
@@ -109,12 +124,12 @@ export default function DirectEditInspector({ bbox, containerSize, currentStyle,
             setBold(next);
             set('font-weight', next ? '700' : '400');
           }}
-          className={`rounded-md border px-2.5 py-1 text-xs font-bold ${
+          className={`rounded-md border px-2.5 py-1.5 ${
             bold ? 'border-brand-500 bg-brand-500 text-white' : 'border-ink-200 dark:border-ink-700'
           }`}
           title="Bold"
         >
-          B
+          <Bold className="h-3.5 w-3.5" />
         </button>
       </div>
 
@@ -155,11 +170,11 @@ export default function DirectEditInspector({ bbox, containerSize, currentStyle,
               setAlign(a.value);
               set('text-align', a.value);
             }}
-            className={`flex-1 rounded-md border py-1 text-xs ${
+            className={`flex flex-1 items-center justify-center rounded-md border py-1.5 ${
               align === a.value ? 'border-brand-500 bg-brand-500 text-white' : 'border-ink-200 dark:border-ink-700'
             }`}
           >
-            {a.label}
+            <a.Icon className="h-3.5 w-3.5" />
           </button>
         ))}
       </div>
@@ -204,9 +219,9 @@ export default function DirectEditInspector({ bbox, containerSize, currentStyle,
           type="button"
           onClick={() => onApply(pendingRef.current)}
           disabled={applying || !Object.keys(pendingRef.current).length}
-          className="flex items-center gap-1.5 rounded-full bg-brand-500 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded-full bg-brand-500 px-3 py-1 text-xs font-medium text-white shadow-sm disabled:opacity-50"
         >
-          {applying && <Spinner className="h-3.5 w-3.5" />}
+          {applying ? <Spinner className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
           Apply
         </button>
       </div>

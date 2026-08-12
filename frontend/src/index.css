@@ -23,6 +23,32 @@ body {
   scrollbar-width: thin;
 }
 
+/* Ledger-rule background pattern — used on the sidebar. */
+.bg-ledger-lines {
+  background-image: linear-gradient(to bottom, transparent 27px, #E5DFD1 28px);
+  background-size: 100% 28px;
+}
+.dark .bg-ledger-lines {
+  background-image: linear-gradient(to bottom, transparent 27px, #2E2A24 28px);
+  background-size: 100% 28px;
+}
+
+/* Slim custom scrollbars for scoped scroll areas (chat, sidebar, grids). */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #D2CAB8;
+  border-radius: 3px;
+}
+.dark .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #4A443A;
+}
+
 /* Minimal markdown formatting for AI chat replies — deliberately hand-rolled
    instead of pulling in @tailwindcss/typography for a handful of tags. */
 .prose-chat > :not(:first-child) {
